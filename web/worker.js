@@ -1,8 +1,8 @@
 // Paint worker: runs the Rust engine off the main thread and streams frames.
 // Messages in:  {type:'paint', id, img:{w,h,data}, subject, opts, view}
-//               {type:'video', id, img, subject, opts}
+//               {type:'video', id, img, subject, opts, mode:'mp4'|'frames'}
 //               {type:'cancel'}
-// Messages out: {type:'planned'|'frame'|'final'|'progress'|'video'|'error', id, ...}
+// Messages out: {type:'planned'|'frame'|'final'|'progress'|'video'|'vframe'|'vframes'|'error', id, ...}
 import { loadEngine } from './engine.js';
 
 let engine = null;
@@ -85,15 +85,58 @@ async function paint(m) {
   post({ type: 'final', id, blob, thumb, w: fin.w, h: fin.h, timings: { plan: tPlan, paint: tPaint, preview: prevMs, frames, finish: tFin, jpeg: now() - t3, strokes: total } });
 }
 
-// Time-lapse MP4: photo (0.8 s) → painting → final with relief (2.2 s hold).
+// Time-lapse: photo (0.8 s) → painting → final with relief (2.2 s hold).
+// m.mode 'mp4': encode H.264 here with WebCodecs (needs a secure page).
+// m.mode 'frames': post each distinct frame as a JPEG with a repeat count;
+// the page plays them into a MediaRecorder (works on plain http too).
 async function video(m) {
   const { id } = m;
-  const { Muxer, ArrayBufferTarget } = await import('./vendor/mp4-muxer/mp4-muxer.mjs');
-  if (current !== id) return;
   const fps = 30, paintSec = 7;
+  const mp4 = m.mode !== 'frames';
+  const lib = mp4 ? await import('./vendor/mp4-muxer/mp4-muxer.mjs') : null;
+  if (current !== id) return;
   const total = engine.start(m.img, m.subject, m.opts);
   let f = engine.preview(m.opts.out);
   const W = f.w & ~1, H = f.h & ~1;
+  const sink = mp4 ? await encoderSink(id, W, H, fps, lib) : jpegSink(id, W, H);
+  try {
+    const crop = (px, w) => {
+      if (w === W && px.length === W * H * 4) return px;
+      const o = new Uint8Array(W * H * 4);
+      for (let y = 0; y < H; y++) o.set(px.subarray(y * w * 4, y * w * 4 + W * 4), y * W * 4);
+      return o;
+    };
+    const put = async (px, repeat = 1) => {
+      await sink.put(px, repeat);
+      if (current !== id) throw new Error('cancelled');
+    };
+    // photo first, then a short fade into the underpainting
+    const photo = crop(scaleTo(m.img, f.w, f.h), f.w);
+    const under = crop(f.data, f.w);
+    await put(photo, Math.round(fps * 0.8));
+    for (let i = 1; i <= 8; i++) await put(mix(photo, under, i / 9));
+    const per = Math.max(1, Math.ceil(total / (fps * paintSec)));
+    let left = total;
+    while (left > 0) {
+      left = engine.step(per);
+      f = engine.preview(m.opts.out);
+      await put(crop(f.data, f.w));
+      post({ type: 'progress', id, p: 1 - left / total });
+      await tick();
+    }
+    const last = crop(f.data, f.w);
+    const fin = engine.finish();
+    engine.reset();
+    const fpx = crop(scaleTo(fin, f.w, f.h), f.w);
+    for (let i = 1; i <= 10; i++) await put(mix(last, fpx, i / 10));
+    await put(fpx, Math.round(fps * 2.2));
+    await sink.done();
+  } finally {
+    sink.close();
+  }
+}
+
+async function encoderSink(id, W, H, fps, { Muxer, ArrayBufferTarget }) {
   // H.264 level from the frame size in macroblocks (4.0: 8192, 5.1: 36864)
   const mbs = Math.ceil(W / 16) * Math.ceil(H / 16);
   const lv = mbs <= 8192 ? ['28', '32', '33'] : mbs <= 22080 ? ['32', '33'] : ['33', '34'];
@@ -104,59 +147,48 @@ async function video(m) {
     if ((await VideoEncoder.isConfigSupported(c)).supported) { config = c; break; }
   }
   if (!config) throw new Error('This phone cannot make H.264 video');
-  if (current !== id) return;
   const target = new ArrayBufferTarget();
   const muxer = new Muxer({ target, video: { codec: 'avc', width: W, height: H, frameRate: fps }, fastStart: 'in-memory' });
-  let encErr = null;
+  let encErr = null, n = 0;
   const enc = new VideoEncoder({ output: (chunk, meta) => muxer.addVideoChunk(chunk, meta), error: e => (encErr = e) });
-  try {
   enc.configure(config);
-  let n = 0;
-  const crop = (px, w) => {
-    if (w === W && px.length === W * H * 4) return px;
-    const o = new Uint8Array(W * H * 4);
-    for (let y = 0; y < H; y++) o.set(px.subarray(y * w * 4, y * w * 4 + W * 4), y * W * 4);
-    return o;
-  };
-  const put = async (px, repeat = 1) => {
-    for (let r = 0; r < repeat; r++) {
-      const vf = new VideoFrame(px, { format: 'RGBA', codedWidth: W, codedHeight: H, timestamp: Math.round(n * 1e6 / fps), duration: Math.round(1e6 / fps) });
-      enc.encode(vf, { keyFrame: n % (fps * 2) === 0 });
-      vf.close();
-      n++;
-      while (enc.encodeQueueSize > 4) await tick();
+  return {
+    async put(px, repeat) {
+      for (let r = 0; r < repeat; r++) {
+        const vf = new VideoFrame(px, { format: 'RGBA', codedWidth: W, codedHeight: H, timestamp: Math.round(n * 1e6 / fps), duration: Math.round(1e6 / fps) });
+        enc.encode(vf, { keyFrame: n % (fps * 2) === 0 });
+        vf.close();
+        n++;
+        while (enc.encodeQueueSize > 4) await tick();
+        if (encErr) throw encErr;
+        if (current !== id) return;
+      }
+    },
+    async done() {
+      await enc.flush();
       if (encErr) throw encErr;
-      if (current !== id) throw new Error('cancelled');
-    }
+      muxer.finalize();
+      const buf = target.buffer;
+      post({ type: 'video', id, data: buf, w: W, h: H }, [buf]);
+    },
+    close() { if (enc.state !== 'closed') enc.close(); },
   };
-  // photo first, then a short fade into the underpainting
-  const photo = crop(scaleTo(m.img, f.w, f.h), f.w);
-  const under = crop(f.data, f.w);
-  await put(photo, Math.round(fps * 0.8));
-  for (let i = 1; i <= 8; i++) await put(mix(photo, under, i / 9));
-  const frames = fps * paintSec;
-  const per = Math.max(1, Math.ceil(total / frames));
-  let left = total;
-  while (left > 0) {
-    left = engine.step(per);
-    f = engine.preview(m.opts.out);
-    await put(crop(f.data, f.w));
-    post({ type: 'progress', id, p: 1 - left / total });
-    await tick();
-  }
-  const last = crop(f.data, f.w);
-  const fin = engine.finish();
-  engine.reset();
-  const fpx = crop(scaleTo(fin, f.w, f.h), f.w);
-  for (let i = 1; i <= 10; i++) await put(mix(last, fpx, i / 10));
-  await put(fpx, Math.round(fps * 2.2));
-  await enc.flush();
-  muxer.finalize();
-  const buf = target.buffer;
-  post({ type: 'video', id, data: buf, w: W, h: H }, [buf]);
-  } finally {
-    if (enc.state !== 'closed') enc.close();
-  }
+}
+
+function jpegSink(id, W, H) {
+  const c = new OffscreenCanvas(W, H);
+  const g = c.getContext('2d');
+  let count = 0;
+  return {
+    async put(px, repeat) {
+      g.putImageData(new ImageData(new Uint8ClampedArray(px.buffer, px.byteOffset, W * H * 4), W, H), 0, 0);
+      const blob = await c.convertToBlob({ type: 'image/jpeg', quality: 0.88 });
+      count += repeat;
+      post({ type: 'vframe', id, blob, repeat });
+    },
+    async done() { post({ type: 'vframes', id, w: W, h: H, count }); },
+    close() {},
+  };
 }
 
 async function encode(img, w, h, quality) {

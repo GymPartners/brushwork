@@ -608,36 +608,105 @@ $('savePic').onclick = () => {
 };
 
 
+// Video: WebCodecs makes the MP4 in the worker when the page is secure.
+// On plain http the worker sends JPEG frames and the page records them in
+// real time with MediaRecorder (about 11 s).
+const recType = () => typeof MediaRecorder !== 'undefined' &&
+  ['video/mp4;codecs=avc1.640028', 'video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm']
+    .find((t) => MediaRecorder.isTypeSupported(t));
+
 $('saveVid').onclick = async () => {
   const v = S.versions[S.cur];
   closeSheets();
   if (v.video) { offerShare(v.video); return; }
-  if (!('VideoEncoder' in self)) { toast(isSecureContext ? 'This browser cannot make video.' : 'Video needs an HTTPS address.'); return; }
+  const mp4 = 'VideoEncoder' in self;
+  const rec = mp4 ? null : recType();
+  if (!mp4 && !rec) { toast('This browser cannot make video.'); return; }
   await ensureSrc();
   const id = ++S.job;
   const t0 = performance.now();
   setPainting(true, 'Making the video');
   progress(0);
+  const frames = [];
+  const fail = (e) => {
+    if (id !== S.job) return;
+    jobs.delete(id);
+    setPainting(false);
+    console.error(e);
+    toast(e?.message === 'hidden' ? 'Keep the app open while the video records.' : 'The video failed.', 8000, { label: 'Try again', fn: () => $('saveVid').click() });
+  };
+  const ready = (blob, ext, w, h) => {
+    jobs.delete(id);
+    setPainting(false);
+    const file = new File([blob], `brushwork-${v.seed}.${ext}`, { type: blob.type });
+    v.video = file;
+    $('vidInfo').textContent = 'Ready to share';
+    report({ ev: 'video', how: mp4 ? 'webcodecs' : rec, w, h, ms: Math.round(performance.now() - t0), mb: +(blob.size / 1e6).toFixed(1) });
+    offerShare(file);
+  };
   jobs.set(id, (m) => {
     if (id !== S.job) return;
-    if (m.type === 'progress') progress(m.p);
-    else if (m.type === 'video') {
-      jobs.delete(id);
-      setPainting(false);
-      const file = new File([m.data], `brushwork-${v.seed}.mp4`, { type: 'video/mp4' });
-      v.video = file;
-      $('vidInfo').textContent = 'Ready to share';
-      report({ ev: 'video', w: m.w, h: m.h, ms: Math.round(performance.now() - t0), mb: +(m.data.byteLength / 1e6).toFixed(1) });
-      offerShare(file);
-    } else if (m.type === 'error') {
-      jobs.delete(id);
-      setPainting(false);
-      console.error(m.msg);
-      toast('The video failed.', 8000, { label: 'Try again', fn: () => $('saveVid').click() });
-    }
+    if (m.type === 'progress') progress(mp4 ? m.p : m.p * 0.6);
+    else if (m.type === 'video') ready(new Blob([m.data], { type: 'video/mp4' }), 'mp4', m.w, m.h);
+    else if (m.type === 'vframe') frames.push(m);
+    else if (m.type === 'vframes') {
+      $('busyText').textContent = 'Recording the video';
+      record(frames, m.w, m.h, rec, id, (p) => progress(0.6 + p * 0.4))
+        .then((blob) => { if (id === S.job) ready(blob, rec.startsWith('video/mp4') ? 'mp4' : 'webm', m.w, m.h); })
+        .catch(fail);
+    } else if (m.type === 'error') fail(m.msg);
   });
-  worker.postMessage({ type: 'video', id, img: S.src, subject: S.subject, opts: engineOpts(v.seed, v.settings, VIDEO_LONG) });
+  worker.postMessage({ type: 'video', id, mode: mp4 ? 'mp4' : 'frames', img: S.src, subject: S.subject, opts: engineOpts(v.seed, v.settings, VIDEO_LONG) });
 };
+
+// Play the frames onto a canvas at 30 fps and record its stream.
+async function record(frames, w, h, type, id, onProgress) {
+  const fps = 30, total = frames.reduce((a, f) => a + f.repeat, 0);
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const g = c.getContext('2d');
+  const stream = c.captureStream(0);
+  const track = stream.getVideoTracks()[0];
+  const mr = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 14e6 });
+  const chunks = [];
+  mr.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+  const stopped = new Promise((r) => (mr.onstop = r));
+  // decode a few frames ahead so drawing never waits
+  const bm = [];
+  const decode = (i) => (bm[i] ??= i < frames.length ? createImageBitmap(frames[i].blob) : null);
+  for (let i = 0; i < 6; i++) decode(i);
+  const wait = (t) => new Promise((r) => setTimeout(r, Math.max(0, t - performance.now())));
+  let err = null;
+  try {
+    g.drawImage(await decode(0), 0, 0);
+    track.requestFrame();
+    mr.start();
+    const t0 = performance.now();
+    let n = 0;
+    for (let i = 0; i < frames.length; i++) {
+      const img = await decode(i);
+      decode(i + 6);
+      for (let r = 0; r < frames[i].repeat; r++, n++) {
+        await wait(t0 + n * 1000 / fps);
+        if (id !== S.job) throw new Error('cancelled');
+        if (document.hidden) throw new Error('hidden');
+        g.drawImage(img, 0, 0); // redraw each tick: an unchanged canvas sends no frame
+        track.requestFrame();
+      }
+      img.close();
+      bm[i] = null;
+      frames[i].blob = null;
+      onProgress(n / total);
+    }
+    await wait(t0 + n * 1000 / fps);
+  } catch (e) { err = e; }
+  if (mr.state !== 'inactive') mr.stop();
+  await stopped;
+  track.stop();
+  for (const p of bm) p?.then((b) => b?.close());
+  if (err) throw err;
+  return new Blob(chunks, { type: type.split(';')[0] });
+}
 
 // sharing needs a fresh tap, so show the video with Share / Save buttons
 function offerShare(file) {

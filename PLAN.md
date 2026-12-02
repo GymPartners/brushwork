@@ -116,6 +116,7 @@ Quality comes from how a painter DECIDES (simplify into masses, one focal area, 
 ## Deploy
 - `./deploy.sh`: build WASM → `site/` → recreate the `brushwork` nginx container. Plain HTTP on :8080 by default; HTTPS when `TLS_CERT`/`TLS_KEY` are set (env or a local `deploy.env`, not in git).
 - 2026-12-02: repo made public. Personal details removed; works over plain HTTP too (video, offline mode and share sheet need HTTPS or localhost).
+- 2026-12-02: video over plain HTTP. Owner: "remove the need for https". Worker video() split into encoderSink (WebCodecs, secure pages) and jpegSink (JPEG q0.88 per distinct frame + repeat count); the page plays them onto a canvas at 30 fps into MediaRecorder (mp4 avc1 first, webm fallback), redrawing every tick (an unchanged canvas sends no frame; the end hold was lost without it). Headless: 318 frames, 10.56 s, ~40 s total vs ~28 s WebCodecs. Aborts with "Keep the app open" if the page is hidden. Still HTTPS-only: offline, share sheet (falls back to download), wake lock.
 
 ## Progress log
 - 2026-11-30: P0 done (phone check passed). P1 started: Rust workspace (engine + cli), analysis, planner, CPU renderer, tools/run_set.sh contact sheets. Round 1 preview /preview/r1/.

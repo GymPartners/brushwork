@@ -1,5 +1,7 @@
 // End-to-end test of the phone app in headless Chromium (Pixel-size viewport).
-// Usage: node tools/app.mjs OUTDIR photo.jpg [--video]
+// Usage: node tools/app.mjs OUTDIR photo.jpg [--video] [--insecure]
+// --insecure opens the app on the LAN address, so the page is not a secure
+// context (like plain http on a phone).
 // Serves site/ with COOP/COEP like nginx, picks the photo, paints, saves
 // screenshots of each step and prints the timing report.
 import http from 'node:http';
@@ -20,19 +22,21 @@ const srv = http.createServer((req, res) => {
   if (!f.startsWith(root) || !fs.existsSync(f)) { res.writeHead(404); return res.end(); }
   res.writeHead(200, { 'Content-Type': types[path.extname(f)] || 'application/octet-stream', 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' });
   fs.createReadStream(f).pipe(res);
-}).listen(0, '127.0.0.1');
+}).listen(0, flags.includes('--insecure') ? '0.0.0.0' : '127.0.0.1');
 await new Promise((r) => srv.once('listening', r));
 const port = srv.address().port;
 const exe = fs.readdirSync(path.join(os.homedir(), '.cache/ms-playwright')).filter((d) => d.startsWith('chromium_headless_shell')).sort().pop();
 const browser = await chromium.launch({ executablePath: path.join(os.homedir(), '.cache/ms-playwright', exe, 'chrome-headless-shell-linux64/chrome-headless-shell') });
-const ctx = await browser.newContext({ viewport: { width: 412, height: 892 }, deviceScaleFactor: 2.625, isMobile: true, hasTouch: true });
+const ctx = await browser.newContext({ acceptDownloads: true, viewport: { width: 412, height: 892 }, deviceScaleFactor: 2.625, isMobile: true, hasTouch: true });
 const page = await ctx.newPage();
 page.on('console', (m) => { if (m.type() !== 'debug') console.error('page:', m.text()); });
 page.on('pageerror', (e) => console.error('pageerror:', e.message));
 fs.mkdirSync(outDir, { recursive: true });
 const shot = (n) => page.screenshot({ path: path.join(outDir, n + '.png') });
 const t0 = Date.now();
-await page.goto(process.env.APP_URL || `http://127.0.0.1:${port}/`);
+const lan = Object.values(os.networkInterfaces()).flat().find((a) => a.family === 'IPv4' && !a.internal)?.address;
+await page.goto(process.env.APP_URL || `http://${flags.includes('--insecure') ? lan : '127.0.0.1'}:${port}/`);
+console.error('secure context:', await page.evaluate(() => isSecureContext));
 await page.waitForTimeout(400);
 await shot('1-home');
 await page.setInputFiles('#pick', photo);
@@ -70,6 +74,9 @@ if (flags.includes('--video')) {
   await page.click('#saveVid');
   await page.waitForSelector('#videoSheet:not([hidden])', { timeout: 240000 }); await page.waitForTimeout(800);
   await shot('9-video-ready');
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#vidSave')]);
+  await dl.saveAs(path.join(outDir, dl.suggestedFilename()));
+  console.error('video saved:', dl.suggestedFilename());
 }
 console.log(JSON.stringify(reports, null, 1));
 await browser.close();
