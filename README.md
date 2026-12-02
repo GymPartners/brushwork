@@ -1,0 +1,51 @@
+# Brushwork
+
+Turns a photo into a loose oil painting, one planned brush stroke at a time.
+It does not use a filter or an AI repaint. A Rust engine plans the strokes the
+way a painter would: value masses first, then big strokes, then detail near
+the subject, then accents. It then paints them with a wet bristle brush and
+thick paint lit from one side.
+
+The engine runs in the browser as WebAssembly. Photos stay on the device.
+
+## Parts
+
+| Folder | What it is |
+| --- | --- |
+| `engine/` | Rust library: analysis, stroke planner, renderer |
+| `cli/` | Command-line tool: photo → painting (+ debug layers) |
+| `wasm/` | C-ABI WebAssembly build of the engine (no wasm-bindgen) |
+| `web/` | Phone web app (PWA): pick, crop, live paint, save picture or time-lapse MP4 |
+| `tools/` | Headless-Chromium test and timing scripts |
+| `testset/` | Test photos (Pexels) and reference paintings (public domain), see credits |
+| `site/preview/` | Contact sheets from each tuning round |
+| `PLAN.md` | Goals, decisions, review notes and progress log |
+
+## Run it
+
+Needs Rust with the `wasm32-unknown-unknown` target, and Docker.
+
+```sh
+./deploy.sh            # builds, then serves on http://localhost:8080/
+```
+
+Plain HTTP works. On another device, video export, offline mode and the share
+sheet need HTTPS (browsers only allow them on a secure address):
+
+```sh
+PORT=8443 TLS_CERT=server.crt TLS_KEY=server.key ./deploy.sh
+```
+
+Command line:
+
+```sh
+cargo run --release -p brushwork-cli -- photo.jpg -o painting.jpg
+```
+
+Tests: `cargo test --release -p brushwork` and
+`node tools/app.mjs OUT testset/photos/01-portrait.jpg --video` (after `npm i` in `tools/`).
+
+## Third-party
+
+- MediaPipe Tasks Vision (Apache-2.0) in `web/vendor/mediapipe/`
+- mp4-muxer (MIT) in `web/vendor/mp4-muxer/`

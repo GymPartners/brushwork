@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Brushwork v2 — phone check</title>
+<style>
+  :root { color-scheme: light dark; --ok:#1f8a4c; --bad:#c0392b; }
+  body { font: 16px/1.45 system-ui, sans-serif; margin: 0; padding: 20px 18px 40px; max-width: 560px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  p { margin: 0 0 16px; opacity: .75; }
+  ul { list-style: none; padding: 0; margin: 0; }
+  li { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid #8884; }
+  li b { font-weight: 600; }
+  li span { text-align: right; font-variant-numeric: tabular-nums; }
+  .ok { color: var(--ok); } .bad { color: var(--bad); }
+  #status { margin-top: 18px; font-weight: 600; }
+  a { color: inherit; }
+</style>
+</head>
+<body>
+<h1>Brushwork v2 — phone check</h1>
+<p>This page tests what your phone can do. The results go to Claude by themselves. Old version: <a href="/v1/">/v1/</a></p>
+<ul id="list"></ul>
+<div id="status">Testing…</div>
+<script type="module">
+const list = document.getElementById('list');
+const res = {};
+function row(name, ok, detail) {
+  res[name] = { ok, detail };
+  const li = document.createElement('li');
+  li.innerHTML = `<b>${name}</b><span class="${ok ? 'ok' : 'bad'}">${ok ? '✓' : '✗'} ${detail ?? ''}</span>`;
+  list.append(li);
+}
+row('Secure page (HTTPS trusted)', isSecureContext, location.protocol);
+row('Threads (cross-origin isolated)', !!self.crossOriginIsolated, `${navigator.hardwareConcurrency} cores`);
+row('Memory hint', true, navigator.deviceMemory ? navigator.deviceMemory + ' GB' : 'n/a');
+row('Screen', true, `${screen.width}×${screen.height} @${devicePixelRatio}x`);
+
+// WebGPU: adapter + a tiny compute job
+try {
+  if (!navigator.gpu) throw new Error('no navigator.gpu');
+  const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+  if (!adapter) throw new Error('no adapter');
+  const info = adapter.info || {};
+  const L = adapter.limits;
+  const feats = [...adapter.features];
+  const device = await adapter.requestDevice({ requiredFeatures: feats.filter(f => ['shader-f16', 'float32-blendable', 'float32-filterable'].includes(f)) });
+  const n = 1 << 20;
+  const buf = device.createBuffer({ size: n * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
+  const read = device.createBuffer({ size: 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+  const data = new Float32Array(n).map((_, i) => i);
+  device.queue.writeBuffer(buf, 0, data);
+  const mod = device.createShaderModule({ code: `@group(0) @binding(0) var<storage, read_write> d: array<f32>;
+    @compute @workgroup_size(256) fn main(@builtin(global_invocation_id) g: vec3u) { if (g.x < arrayLength(&d)) { d[g.x] = d[g.x] * 2.0; } }` });
+  const pipe = device.createComputePipeline({ layout: 'auto', compute: { module: mod, entryPoint: 'main' } });
+  const bg = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: buf } }] });
+  const t0 = performance.now();
+  const enc = device.createCommandEncoder();
+  const pass = enc.beginComputePass(); pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(n / 256); pass.end();
+  enc.copyBufferToBuffer(buf, 4 * 3, read, 0, 16);
+  device.queue.submit([enc.finish()]);
+  await read.mapAsync(GPUMapMode.READ);
+  const out = [...new Float32Array(read.getMappedRange())];
+  const ms = (performance.now() - t0).toFixed(1);
+  const good = out[0] === 6 && out[3] === 12;
+  row('WebGPU', good, `${info.vendor || '?'} ${info.architecture || ''} · compute ${ms} ms`);
+  row('GPU max texture', true, L.maxTextureDimension2D);
+  row('GPU max storage buffer', true, Math.round(L.maxStorageBufferBindingSize / 2 ** 20) + ' MB');
+  res.gpuFeatures = feats; res.gpuLimits = { maxBufferSize: L.maxBufferSize, maxComputeInvocationsPerWorkgroup: L.maxComputeInvocationsPerWorkgroup, maxStorageTexturesPerShaderStage: L.maxStorageTexturesPerShaderStage };
+  row('GPU f16 shaders', feats.includes('shader-f16'), '');
+  row('GPU float32 blend', feats.includes('float32-blendable'), '');
+  row('GPU read-write storage textures', !!navigator.gpu.wgslLanguageFeatures?.has?.('readonly_and_readwrite_storage_textures'), '');
+} catch (e) {
+  row('WebGPU', false, String(e.message || e));
+}
+
+// Share sheet with files
+try {
+  const f = new File([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], 'test.jpg', { type: 'image/jpeg' });
+  const v = new File([new Uint8Array(8)], 'test.mp4', { type: 'video/mp4' });
+  row('Share picture to apps', !!navigator.canShare?.({ files: [f] }), '');
+  row('Share video to apps', !!navigator.canShare?.({ files: [v] }), '');
+} catch (e) { row('Share picture to apps', false, e.message); }
+
+// H.264 video encoder
+try {
+  const s = await VideoEncoder.isConfigSupported({ codec: 'avc1.640028', width: 1080, height: 1920, bitrate: 8e6, framerate: 30 });
+  row('MP4 video encode (H.264 1080p)', !!s.supported, '');
+} catch (e) { row('MP4 video encode (H.264 1080p)', false, 'no VideoEncoder'); }
+
+// Built-in face detection
+try {
+  const ok = 'FaceDetector' in self;
+  let detail = '';
+  if (ok) { const fd = new FaceDetector(); const c = new OffscreenCanvas(64, 64); await fd.detect(c); detail = 'works'; }
+  row('Built-in face finder', ok, detail);
+} catch (e) { row('Built-in face finder', false, e.message); }
+
+row('Wake lock', 'wakeLock' in navigator, '');
+row('Service worker (installable)', 'serviceWorker' in navigator && isSecureContext, '');
+
+res.ua = navigator.userAgent;
+res.uaData = navigator.userAgentData ? await navigator.userAgentData.getHighEntropyValues(['model', 'platformVersion']).catch(() => null) : null;
+const status = document.getElementById('status');
+try {
+  await fetch('/probe-report?d=' + encodeURIComponent(JSON.stringify(res)), { cache: 'no-store' });
+  status.textContent = 'Done. Results sent to Claude — you can close this page.';
+} catch { status.textContent = 'Done. Please screenshot this page.'; }
+</script>
+</body>
+</html>

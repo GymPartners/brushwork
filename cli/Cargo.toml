@@ -1,0 +1,12 @@
+[package]
+name = "brushwork-cli"
+version = "0.2.0"
+edition = "2021"
+
+[[bin]]
+name = "brushwork"
+path = "src/main.rs"
+
+[dependencies]
+brushwork = { path = "../engine" }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }

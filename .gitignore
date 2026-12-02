@@ -1,0 +1,17 @@
+target/
+tools/node_modules/
+deploy.env
+site/ca.crt
+# build output (web/build.sh and v1/build.py write these)
+web/wasm/
+site/*.html
+site/*.js
+site/*.css
+site/*.webmanifest
+site/icons/
+site/samples/
+site/vendor/
+site/wasm/
+site/v1/
+v1/dist/
+v1/test/
