@@ -29,8 +29,10 @@ Needs Rust with the `wasm32-unknown-unknown` target, and Docker.
 ./deploy.sh            # builds, then serves on http://localhost:8080/
 ```
 
-Plain HTTP works. On another device, video export, offline mode and the share
-sheet need HTTPS (browsers only allow them on a secure address):
+Plain HTTP works on any device, video export included: without WebCodecs the
+app records the time-lapse with MediaRecorder in real time (about 11 s). HTTPS
+adds offline mode, the share sheet, a screen wake lock and faster video
+(browsers only allow these on a secure address). Optional:
 
 ```sh
 PORT=8443 TLS_CERT=server.crt TLS_KEY=server.key ./deploy.sh
@@ -43,7 +45,7 @@ cargo run --release -p brushwork-cli -- photo.jpg -o painting.jpg
 ```
 
 Tests: `cargo test --release -p brushwork` and
-`node tools/app.mjs OUT testset/photos/01-portrait.jpg --video` (after `npm i` in `tools/`).
+`node tools/app.mjs OUT testset/photos/01-portrait.jpg --video [--insecure]` (after `npm i` in `tools/`; `--insecure` opens the app on the LAN address to test the plain-HTTP path).
 
 ## Third-party
 
