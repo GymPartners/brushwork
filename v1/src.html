@@ -1,0 +1,1247 @@
+<title>Brushwork</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: an easel (large picture stage) beside a narrow paint-box panel; stacks to one column on phones. */
+:root {
+  --bg: #e6e7e1;
+  --surface: #f5f5f1;
+  --stage: #d7d9d1;
+  --ink: #1b1f23;
+  --muted: #59606a;
+  --line: #c9ccc3;
+  --accent: #1d4877;
+  --accent-ink: #ffffff;
+  --accent-soft: #d6e0ec;
+  --shadow: rgba(24, 30, 36, 0.28);
+  --f-display: "Bricolage Grotesque", "Avenir Next", "Segoe UI", system-ui, sans-serif;
+  --f-body: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --f-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #131619; --surface: #1b1f23; --stage: #0e1113; --ink: #e5e6e2; --muted: #9aa1a8;
+    --line: #2d3338; --accent: #8fb5e3; --accent-ink: #0c1724; --accent-soft: #1f2d3d; --shadow: rgba(0,0,0,0.6);
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #131619; --surface: #1b1f23; --stage: #0e1113; --ink: #e5e6e2; --muted: #9aa1a8;
+  --line: #2d3338; --accent: #8fb5e3; --accent-ink: #0c1724; --accent-soft: #1f2d3d; --shadow: rgba(0,0,0,0.6);
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { min-height: 100%; }
+body {
+  background: var(--bg); color: var(--ink); font-family: var(--f-body); font-size: 15px; line-height: 1.45;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 16px 28px;
+}
+button, input { font: inherit; color: inherit; }
+button:focus-visible, input:focus-visible, label:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; max-width: 1360px; margin: 0 auto 14px; }
+.brand { display: flex; align-items: center; gap: 10px; }
+.brand svg { width: 34px; height: 22px; flex: none; }
+.brand h1 { font-family: var(--f-display); font-weight: 800; font-size: 26px; letter-spacing: -0.02em; margin: 0; }
+.top p { margin: 0; color: var(--muted); font-size: 14px; }
+
+.studio { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 18px; max-width: 1360px; margin: 0 auto; align-items: start; }
+@media (max-width: 880px) { .studio { grid-template-columns: minmax(0, 1fr); } }
+
+/* Easel */
+.easel { display: grid; gap: 12px; min-width: 0; }
+.stage {
+  position: relative; background: var(--stage); border-radius: 6px; min-height: 260px;
+  display: grid; place-items: center; padding: clamp(12px, 3vw, 32px); overflow: hidden;
+}
+.frame { position: relative; display: inline-block; line-height: 0; max-width: 100%; touch-action: pan-y; }
+#view {
+  display: block; max-width: 100%; max-height: min(74vh, 900px); width: auto; height: auto;
+  box-shadow: 0 1px 0 rgba(255,255,255,0.15) inset, 0 10px 30px -8px var(--shadow), 0 2px 6px var(--shadow);
+  background: #fff;
+}
+.split { position: absolute; top: 0; bottom: 0; width: 0; left: 50%; pointer-events: none; }
+.split::before { content: ""; position: absolute; top: 0; bottom: 0; left: -1px; width: 2px; background: #fff; box-shadow: 0 0 0 1px rgba(0,0,0,0.25); }
+.split .knob {
+  position: absolute; top: 50%; left: 0; width: 34px; height: 34px; transform: translate(-50%, -50%);
+  border-radius: 50%; background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,0.35); display: grid; place-items: center;
+}
+.split .knob svg { width: 18px; height: 18px; }
+.tag {
+  position: absolute; top: 10px; padding: 3px 8px; border-radius: 4px; font-size: 12px; line-height: 1.3; font-weight: 600;
+  background: rgba(15, 18, 20, 0.72); color: #fff; letter-spacing: 0.04em; text-transform: uppercase; pointer-events: none;
+}
+.tag.l { left: 10px; } .tag.r { right: 10px; }
+.frame.comparing { cursor: ew-resize; touch-action: none; }
+
+.busy {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: transparent; overflow: hidden;
+}
+.busy i { display: block; height: 100%; width: 0; background: var(--accent); transition: width 0.15s; }
+.status {
+  position: absolute; left: 12px; bottom: 10px; font-family: var(--f-mono); font-size: 12px; color: var(--muted);
+  background: var(--surface); padding: 3px 8px; border-radius: 4px; line-height: 1.3;
+}
+.drop {
+  position: absolute; inset: 0; display: grid; place-items: center; background: color-mix(in srgb, var(--accent) 22%, transparent);
+  border: 2px dashed var(--accent); border-radius: 6px; font-family: var(--f-display); font-size: 22px; font-weight: 700; color: var(--ink);
+}
+
+.bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.bar .meta { margin-left: auto; font-family: var(--f-mono); font-size: 12px; color: var(--muted); }
+.btn {
+  display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--line); background: var(--surface);
+  padding: 9px 14px; border-radius: 6px; cursor: pointer; font-weight: 600; font-size: 14px; line-height: 1.2;
+}
+.btn:hover { border-color: var(--muted); }
+.btn svg { width: 17px; height: 17px; flex: none; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.btn.primary:hover { filter: brightness(1.08); }
+.btn[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+.btn:disabled { opacity: 0.5; cursor: default; }
+
+/* Paint box */
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px; display: grid; gap: 18px; min-width: 0; }
+.panel h2 { font-family: var(--f-display); font-size: 13px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; margin: 0 0 8px; color: var(--muted); }
+.media { display: grid; gap: 6px; }
+@media (max-width: 880px) and (min-width: 520px) { .media { grid-template-columns: 1fr 1fr; } }
+.medium {
+  display: grid; grid-template-columns: 46px minmax(0, 1fr); gap: 12px; align-items: center; text-align: left;
+  padding: 8px; border: 1px solid transparent; border-radius: 6px; background: transparent; cursor: pointer;
+}
+.medium:hover { background: var(--bg); }
+.medium[aria-checked="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.medium b { display: block; font-family: var(--f-display); font-size: 17px; font-weight: 700; letter-spacing: -0.01em; line-height: 1.2; }
+.medium small { display: block; color: var(--muted); font-size: 12.5px; line-height: 1.3; }
+.sw { width: 46px; height: 34px; border-radius: 4px; position: relative; overflow: hidden; box-shadow: inset 0 0 0 1px rgba(0,0,0,0.12); }
+.sw.oil { background:
+  radial-gradient(ellipse 60% 30% at 35% 30%, rgba(255,255,255,0.55), transparent 70%),
+  repeating-linear-gradient(100deg, rgba(0,0,0,0.18) 0 2px, transparent 2px 5px),
+  linear-gradient(160deg, #2b5d93, #13304f 70%); }
+.sw.watercolour { background:
+  radial-gradient(circle at 30% 45%, rgba(206, 70, 96, 0.55) 0 30%, rgba(206, 70, 96, 0.85) 34%, transparent 36%),
+  radial-gradient(circle at 68% 58%, rgba(48, 128, 170, 0.45) 0 32%, rgba(48, 128, 170, 0.8) 35%, transparent 37%),
+  #fbf9f4; }
+.sw.gouache { background: linear-gradient(90deg, #e8b52c 0 50%, #e2572c 50% 78%, #1f6f62 78%); }
+.sw.pastel { background:
+  radial-gradient(circle, rgba(232, 222, 205, 0.95) 0.8px, transparent 1.3px) 0 0 / 4px 4px,
+  linear-gradient(115deg, #e99bb0 0 45%, #9fc3e6 45%); }
+.sw.pencil { background:
+  repeating-linear-gradient(45deg, rgba(40,42,46,0.75) 0 1px, transparent 1px 3.5px),
+  repeating-linear-gradient(-45deg, rgba(40,42,46,0.45) 0 1px, transparent 1px 4px) right / 50% 100% no-repeat,
+  #f6f5f0; }
+
+.tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; background: var(--bg); border-radius: 7px; margin-bottom: 10px; }
+.tabs button { border: 0; background: transparent; padding: 8px 10px; border-radius: 5px; cursor: pointer; font-family: var(--f-display); font-weight: 700; font-size: 15px; color: var(--muted); }
+.tabs button[aria-selected="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 3px var(--shadow); }
+.sw.vangogh { background:
+  repeating-radial-gradient(circle at 70% 30%, #f3c623 0 2px, #f3c623 2px 3px, #2a4f9e 3px 6px, #1a2f66 6px 8px); }
+.sw.monet { background:
+  radial-gradient(ellipse 5px 2.5px at 20% 30%, #f2b8c6 90%, transparent),
+  radial-gradient(ellipse 5px 2.5px at 60% 25%, #b8d8a0 90%, transparent),
+  radial-gradient(ellipse 5px 2.5px at 40% 65%, #a8c4ec 90%, transparent),
+  radial-gradient(ellipse 5px 2.5px at 78% 70%, #f6e2a0 90%, transparent),
+  radial-gradient(ellipse 5px 2.5px at 15% 80%, #c6b0e0 90%, transparent),
+  linear-gradient(160deg, #cfe0ee, #9fbfa0); }
+.sw.turner { background: radial-gradient(circle at 62% 38%, #fff6d2 0, #f1c66a 28%, #c98a3c 55%, #5e4129 100%); }
+.sw.klimt { background:
+  radial-gradient(circle, transparent 0 2.5px, #3b2a0a 2.5px 3.6px, transparent 3.6px) 0 0 / 11px 11px,
+  linear-gradient(135deg, #f0c85a, #b07d1e 60%, #e6b94a); }
+.sw.picasso { background: conic-gradient(from 25deg at 42% 58%, #b98a52, #5c4630 20%, #8d8f7c 38%, #d8c9a5 55%, #4f6278 72%, #a5532f 86%, #b98a52); }
+.sw.hokusai { background:
+  radial-gradient(circle at 30% 62%, #f2ead6 0 5px, transparent 5.5px),
+  radial-gradient(circle at 62% 70%, #f2ead6 0 4px, transparent 4.5px),
+  linear-gradient(#e9dfc6 0 42%, #1e3d66 42% 100%); }
+.sw.seurat { background:
+  radial-gradient(circle, #e8584a 1.3px, transparent 1.8px) 0 0 / 5px 5px,
+  radial-gradient(circle, #3a7bd5 1.3px, transparent 1.8px) 2.5px 2.5px / 5px 5px,
+  radial-gradient(circle, #f1c232 1.1px, transparent 1.6px) 1px 3.5px / 5px 5px,
+  #f3ead2; }
+.sw.warhol { background: conic-gradient(from 90deg at 50% 50%, #ff3fa4 0 25%, #19b5fe 0 50%, #7cdd3b 0 75%, #ffd400 0); }
+.sliders { display: grid; gap: 14px; }
+.sl { display: grid; gap: 4px; }
+.sl .row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.sl label { font-weight: 600; font-size: 14px; }
+.sl output { font-family: var(--f-mono); font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.sl .hint { font-size: 12.5px; color: var(--muted); }
+input[type="range"] { width: 100%; accent-color: var(--accent); margin: 4px 0 0; height: 22px; }
+.reset { justify-self: start; background: none; border: 0; padding: 0; color: var(--accent); font-weight: 600; font-size: 13.5px; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.note { font-size: 12.5px; color: var(--muted); margin: 0; border-top: 1px solid var(--line); padding-top: 12px; }
+
+.modal { position: fixed; inset: 0; z-index: 30; background: rgba(8, 10, 12, 0.78); display: grid; place-items: center;
+  padding: max(16px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) max(16px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); }
+.modal .card { background: var(--surface); border-radius: 8px; padding: 14px; display: grid; gap: 10px; max-width: min(960px, 100%); max-height: 100%; }
+.modal img { max-height: 70vh; width: auto; max-width: 100%; justify-self: center; }
+.modal p { margin: 0; font-size: 14px; }
+.toast { position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 40;
+  background: var(--ink); color: var(--bg); padding: 9px 14px; border-radius: 6px; font-size: 14px; font-weight: 500; }
+.err { padding: 24px; max-width: 46ch; text-align: center; color: var(--ink); font-size: 15px; line-height: 1.5; }
+@media (prefers-reduced-motion: reduce) { .busy i { transition: none; } }
+</style>
+
+<header class="top">
+  <div class="brand">
+    <svg viewBox="0 0 68 44" aria-hidden="true"><path d="M4 30 C14 8, 30 6, 40 18 S 58 34, 64 12" fill="none" stroke="var(--accent)" stroke-width="9" stroke-linecap="round"/><path d="M6 31 C16 12, 30 10, 39 21" fill="none" stroke="var(--surface)" stroke-width="1.6" stroke-linecap="round" opacity="0.7"/></svg>
+    <h1>Brushwork</h1>
+  </div>
+  <p>Load a photo. Pick a medium or an artist. Save the painting.</p>
+</header>
+
+<main class="studio">
+  <section class="easel" aria-label="Picture">
+    <div class="stage" id="stage">
+      <div class="frame" id="frame">
+        <canvas id="view" width="1200" height="900" aria-label="Painted picture"></canvas>
+        <div class="split" id="split" hidden><div class="knob"><svg viewBox="0 0 24 24" fill="none" stroke="#1b1f23" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l-6 6 6 6M15 6l6 6-6 6"/></svg></div></div>
+        <span class="tag l" id="tagL" hidden>Photo</span>
+        <span class="tag r" id="tagR" hidden>Painting</span>
+      </div>
+      <div class="status" id="status" hidden>Painting…</div>
+      <div class="busy"><i id="prog"></i></div>
+      <div class="drop" id="drop" hidden>Drop the picture here</div>
+    </div>
+    <div class="bar">
+      <button class="btn" id="loadBtn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg>Load picture</button>
+      <button class="btn" id="cmpBtn" type="button" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v18"/><rect x="3" y="5" width="18" height="14" rx="2"/></svg>Compare</button>
+      <button class="btn primary" id="saveBtn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Save painting</button>
+      <span class="meta" id="meta">Sample photo · 1200 × 900 px</span>
+      <input type="file" id="file" accept="image/*" hidden>
+    </div>
+  </section>
+
+  <aside class="panel" aria-label="Paint box">
+    <div>
+      <div class="tabs" role="tablist" aria-label="Style type">
+        <button type="button" role="tab" id="tab-media" aria-controls="media" aria-selected="true">Mediums</button>
+        <button type="button" role="tab" id="tab-artists" aria-controls="artists" aria-selected="false">Artists</button>
+      </div>
+      <div class="media" id="media" role="radiogroup" aria-label="Medium"></div>
+      <div class="media" id="artists" role="radiogroup" aria-label="Artist style" hidden></div>
+    </div>
+    <div>
+      <h2>Adjust</h2>
+      <div class="sliders">
+        <div class="sl"><div class="row"><label for="s-brush" id="l-brush">Brush size</label><output id="o-brush" for="s-brush"></output></div>
+          <input type="range" id="s-brush" min="2" max="20" step="2"></div>
+        <div class="sl"><div class="row"><label for="s-detail">Detail</label><output id="o-detail" for="s-detail"></output></div>
+          <input type="range" id="s-detail" min="0" max="100" step="1"></div>
+        <div class="sl"><div class="row"><label for="s-texture" id="l-texture">Texture</label><output id="o-texture" for="s-texture"></output></div>
+          <input type="range" id="s-texture" min="0" max="100" step="1"></div>
+        <div class="sl"><div class="row"><label for="s-colour" id="l-colour">Colour</label><output id="o-colour" for="s-colour"></output></div>
+          <input type="range" id="s-colour" min="0" max="100" step="1"></div>
+        <div class="sl"><div class="row"><label for="s-edges" id="l-edges">Edges</label><output id="o-edges" for="s-edges"></output></div>
+          <input type="range" id="s-edges" min="0" max="100" step="1"></div>
+        <button class="reset" id="resetBtn" type="button">Reset this medium</button>
+      </div>
+    </div>
+    <p class="note">Your photo stays on this device. All painting runs in your browser. You can also drop or paste a picture onto the easel.</p>
+  </aside>
+</main>
+
+<div class="modal" id="modal" hidden>
+  <div class="card">
+    <img id="modalImg" alt="Finished painting">
+    <p id="modalText">Press and hold the picture (or right-click it) to save it.</p>
+    <button class="btn" id="modalClose" type="button">Close</button>
+  </div>
+</div>
+<div class="toast" id="toast" hidden></div>
+
+<script>
+(() => {
+'use strict';
+const SAMPLE = "%%SAMPLE%%";
+const MAX_SIDE = 1600;
+
+const MEDIA = {
+  oil: { name: 'Oil', material: 'Linen canvas, hog-hair filbert', sw: 'oil',
+    d: { brush: 8, detail: 55, texture: 60, colour: 55, edges: 45 },
+    labels: { texture: 'Impasto', colour: 'Colour', edges: 'Paint ridges' },
+    eps: 3e-5, rMul: 1.0, cell: r => r * 0.35, len: r => r * 1.9, blur: r => r * 0.8 },
+  watercolour: { name: 'Watercolour', material: 'Cold-press paper, 300 gsm', sw: 'watercolour',
+    d: { brush: 8, detail: 45, texture: 55, colour: 50, edges: 55 },
+    labels: { texture: 'Paper grain', colour: 'Colour', edges: 'Edge darkening' },
+    eps: 3e-5, rMul: 0.9, cell: (r, k) => 1.5 * k, len: r => r, blur: r => r * 1.1 },
+  gouache: { name: 'Gouache', material: 'Opaque, matte, flat colour', sw: 'gouache',
+    d: { brush: 10, detail: 50, texture: 40, colour: 60, edges: 40 },
+    labels: { texture: 'Brush marks', colour: 'Colour', edges: 'Dry brush' },
+    eps: 3e-5, rMul: 1.15, cell: r => r * 0.3, len: r => r * 1.5, blur: r => r * 0.6 },
+  pastel: { name: 'Pastel', material: 'Soft chalk on toned paper', sw: 'pastel',
+    d: { brush: 6, detail: 50, texture: 40, colour: 55, edges: 35 },
+    labels: { texture: 'Paper tooth', colour: 'Colour', edges: 'Contours' },
+    eps: 8e-5, rMul: 0.8, cell: (r, k) => 1.2 * k, len: r => r * 1.7, blur: r => r * 0.8 },
+  pencil: { name: 'Pencil', material: '2B graphite, cartridge paper', sw: 'pencil',
+    d: { brush: 4, detail: 60, texture: 55, colour: 0, edges: 60 },
+    labels: { texture: 'Shading', colour: 'Colour pencil', edges: 'Outlines' },
+    eps: 2e-4, rMul: 0.45, cell: (r, k) => 1.0 * k, len: (r, k) => r * 2.2 + 6 * k, blur: (r, k) => 2.0 * k },
+};
+Object.assign(MEDIA, {
+  vangogh: { name: 'Van Gogh', material: 'Swirling impasto strokes', sw: 'vangogh',
+    d: { brush: 10, detail: 45, texture: 65, colour: 55, edges: 45 },
+    labels: { texture: 'Impasto', colour: 'Colour', edges: 'Outlines' },
+    eps: 1e-5, tsMul: 2.0, gain: 1.6, rMul: 0.9, cell: r => r * 0.5, len: r => r * 1.5, blur: r => r * 0.8 },
+  monet: { name: 'Monet', material: 'Broken colour, open air', sw: 'monet',
+    d: { brush: 8, detail: 40, texture: 55, colour: 50, edges: 25 },
+    labels: { brush: 'Dab size', texture: 'Colour flecks', colour: 'Colour', edges: 'Canvas gaps' },
+    eps: 3e-5, rMul: 0.7, blur: r => r * 1.2 },
+  turner: { name: 'Turner', material: 'Golden haze and light', sw: 'turner',
+    d: { brush: 12, detail: 30, texture: 45, colour: 40, edges: 55 },
+    labels: { texture: 'Brush texture', colour: 'Original colour', edges: 'Glow' },
+    eps: 3e-5, rMul: 1.2, len: r => r * 2.0, blur: r => r * 3.0 },
+  klimt: { name: 'Klimt', material: 'Gold leaf and mosaic', sw: 'klimt',
+    d: { brush: 8, detail: 55, texture: 70, colour: 55, edges: 50 },
+    labels: { brush: 'Tile size', texture: 'Pattern', colour: 'Colour', edges: 'Gold amount' },
+    eps: 3e-5, rMul: 1.0, blur: r => r * 0.8 },
+  picasso: { name: 'Picasso', material: 'Cubist facets', sw: 'picasso',
+    d: { brush: 10, detail: 50, texture: 45, colour: 30, edges: 60 },
+    labels: { brush: 'Facet size', texture: 'Hatching', colour: 'Original colour', edges: 'Outlines' },
+    eps: 3e-5, rMul: 1.2, blur: r => r * 0.8 },
+  hokusai: { name: 'Hokusai', material: 'Woodblock print, Prussian blue', sw: 'hokusai',
+    d: { brush: 8, detail: 55, texture: 50, colour: 20, edges: 60 },
+    labels: { texture: 'Paper grain', colour: 'Original colour', edges: 'Outlines' },
+    eps: 3e-5, rMul: 0.9, blur: r => r * 0.8 },
+  seurat: { name: 'Seurat', material: 'Pointillist dots', sw: 'seurat',
+    d: { brush: 6, detail: 40, texture: 50, colour: 50, edges: 40 },
+    labels: { brush: 'Dot size', texture: 'Dot mix', colour: 'Colour', edges: 'Canvas gaps' },
+    eps: 3e-5, rMul: 0.6, blur: r => r * 1.0 },
+  warhol: { name: 'Warhol', material: 'Four-panel screen print', sw: 'warhol',
+    d: { brush: 8, detail: 60, texture: 40, colour: 0, edges: 50 },
+    labels: { brush: 'Smoothing', texture: 'Ink offset', colour: 'Original colour', edges: 'Ink' },
+    eps: 3e-5, rMul: 1.0, blur: r => r * 0.8 },
+});
+MEDIA.pastel.tsMul = 1.4; MEDIA.pencil.tsMul = 1.4;
+const MEDIUM_ORDER = ['oil', 'watercolour', 'gouache', 'pastel', 'pencil'];
+const ARTIST_ORDER = ['vangogh', 'monet', 'turner', 'klimt', 'picasso', 'hokusai', 'seurat', 'warhol'];
+const ORDER = MEDIUM_ORDER.concat(ARTIST_ORDER);
+const KEYS = ['brush', 'detail', 'texture', 'colour', 'edges'];
+
+const $ = id => document.getElementById(id);
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} },
+};
+
+let medium = MEDIA[store.get('bw.medium')] ? store.get('bw.medium') : 'oil';
+const values = {};
+for (const m of ORDER) {
+  values[m] = { ...MEDIA[m].d };
+  try { const s = JSON.parse(store.get('bw.v.' + m) || 'null'); if (s) Object.assign(values[m], s); } catch (e) {}
+}
+
+/* ---------- GL ---------- */
+const canvas = $('view');
+const gl = canvas.getContext('webgl2', { premultipliedAlpha: false, antialias: false, alpha: false });
+if (!gl) {
+  $('stage').innerHTML = '<div class="err">This browser cannot run WebGL 2, so it cannot paint the picture. Try a recent Chrome, Edge, Firefox or Safari.</div>';
+  return;
+}
+
+let tensorFmt = { internal: gl.RGBA8, type: gl.UNSIGNED_BYTE, encS: [1, 1, 0.5], encB: [0, 0, 0.5] };
+(function pickTensorFormat() {
+  const ok = gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float');
+  if (!ok) return;
+  const t = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, 4, 4, 0, gl.RGBA, gl.HALF_FLOAT, null);
+  const fb = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE)
+    tensorFmt = { internal: gl.RGBA16F, type: gl.HALF_FLOAT, encS: [1, 1, 1], encB: [0, 0, 0] };
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.deleteFramebuffer(fb); gl.deleteTexture(t);
+})();
+
+const VS = `#version 300 es
+layout(location=0) in vec2 a; void main(){ gl_Position = vec4(a, 0.0, 1.0); }`;
+
+const COMMON = `#version 300 es
+precision highp float;
+out vec4 fragColor;
+uniform vec2 u_res;
+float hash12(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); vec2 u = f*f*(3.0-2.0*f);
+  float a = hash12(i), b = hash12(i+vec2(1,0)), c = hash12(i+vec2(0,1)), d = hash12(i+vec2(1,1));
+  return mix(mix(a,b,u.x), mix(c,d,u.x), u.y); }
+float fbm(vec2 p){ float s = 0.0, a = 0.5; for (int i = 0; i < 5; i++){ s += a*vnoise(p); p = p*2.03 + vec2(17.1, 9.7); a *= 0.5; } return s/0.96875; }
+float luma(vec3 c){ return dot(c, vec3(0.299, 0.587, 0.114)); }
+vec2 hash22(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973)); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.xx + p3.yz) * p3.zy); }
+vec3 hash32(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973)); p3 += dot(p3, p3.yxz + 33.33); return fract((p3.xxy + p3.yzz) * p3.zyx); }
+float lineMask(float x, float w){ return 1.0 - smoothstep(0.0, w, abs(x)); }
+vec3 satAdj(vec3 c, float s){ float l = luma(c); return clamp(mix(vec3(l), c, s), 0.0, 1.0); }
+`;
+
+const FS = {};
+FS.tensor = COMMON + `
+uniform sampler2D u_src; uniform vec3 u_encS, u_encB;
+vec3 S(float x, float y){ return texture(u_src, (gl_FragCoord.xy + vec2(x,y)) / u_res).rgb; }
+void main(){
+  vec3 gx = (-S(-1.,-1.) - 2.0*S(-1.,0.) - S(-1.,1.) + S(1.,-1.) + 2.0*S(1.,0.) + S(1.,1.)) * 0.25;
+  vec3 gy = (-S(-1.,-1.) - 2.0*S(0.,-1.) - S(1.,-1.) + S(-1.,1.) + 2.0*S(0.,1.) + S(1.,1.)) * 0.25;
+  vec3 e = vec3(dot(gx,gx), dot(gy,gy), dot(gx,gy)) / 3.0;
+  fragColor = vec4(e * u_encS + u_encB, 1.0);
+}`;
+
+FS.blur = COMMON + `
+uniform sampler2D u_tex; uniform vec2 u_dir; uniform float u_sigma;
+void main(){
+  vec2 uv = gl_FragCoord.xy / u_res;
+  vec4 c = texture(u_tex, uv);
+  if (u_sigma < 0.35) { fragColor = c; return; }
+  int r = int(min(ceil(u_sigma * 2.5), 48.0));
+  vec4 sum = c; float ws = 1.0;
+  float k = -0.5 / (u_sigma * u_sigma);
+  for (int i = 1; i <= 48; i++) {
+    if (i > r) break;
+    float fi = float(i); float w = exp(fi * fi * k);
+    vec2 o = u_dir * fi / u_res;
+    sum += (texture(u_tex, uv + o) + texture(u_tex, uv - o)) * w; ws += 2.0 * w;
+  }
+  fragColor = sum / ws;
+}`;
+
+FS.flow = COMMON + `
+uniform sampler2D u_tensor; uniform vec3 u_encS, u_encB; uniform float u_eps;
+void main(){
+  vec3 g = (texture(u_tensor, gl_FragCoord.xy / u_res).rgb - u_encB) / u_encS;
+  float E = g.x, G = g.y, F = g.z;
+  float d0 = sqrt(max((E-G)*(E-G) + 4.0*F*F, 0.0));
+  float l1 = 0.5*(E+G+d0), l2 = 0.5*(E+G-d0);
+  float A = (l1 + l2 > 1e-7) ? (l1 - l2) / (l1 + l2) : 0.0;
+  A *= smoothstep(0.2*u_eps, 2.0*u_eps, l1);
+  // bias flat areas toward a diagonal stroke direction
+  float Eb = E + 0.5*u_eps, Gb = G + 0.5*u_eps, Fb = F - 0.5*u_eps;
+  float d1 = sqrt(max((Eb-Gb)*(Eb-Gb) + 4.0*Fb*Fb, 0.0));
+  float m1 = 0.5*(Eb+Gb+d1);
+  vec2 v = vec2(m1 - Eb, -Fb);
+  vec2 t = length(v) > 1e-9 ? normalize(v) : vec2(0.0, 1.0);
+  fragColor = vec4(t*0.5 + 0.5, A, clamp(sqrt(max(l1,0.0))*4.0, 0.0, 1.0));
+}`;
+
+FS.akf = COMMON + `
+uniform sampler2D u_src; uniform sampler2D u_flow;
+uniform float u_radius, u_q, u_hard, u_step;
+void main(){
+  vec2 px = gl_FragCoord.xy;
+  vec4 f = texture(u_flow, px / u_res);
+  vec2 t = f.xy*2.0 - 1.0; float tl = length(t); t = tl > 1e-3 ? t/tl : vec2(1.0, 0.0);
+  vec2 n = vec2(-t.y, t.x);
+  float A = f.z;
+  float a = u_radius * clamp(1.0 + A, 0.1, 2.0);
+  float b = u_radius * clamp(1.0 / (1.0 + A), 0.1, 2.0);
+  float mx = sqrt(a*a*t.x*t.x + b*b*n.x*n.x);
+  float my = sqrt(a*a*t.y*t.y + b*b*n.y*n.y);
+  float zeta = 2.0 / u_radius;
+  float zc = 0.58; float szc = sin(zc);
+  float eta = (zeta + cos(zc)) / (szc*szc);
+  vec4 m[8]; vec3 s[8];
+  for (int k = 0; k < 8; k++) { m[k] = vec4(0.0); s[k] = vec3(0.0); }
+  float st = u_step;
+  float x0 = -floor(mx/st)*st, y0 = -floor(my/st)*st;
+  float w[8];
+  for (float y = y0; y <= my + 0.001; y += st) {
+    for (float x = x0; x <= mx + 0.001; x += st) {
+      vec2 d = vec2(x, y);
+      vec2 v = vec2(dot(d,t) / (2.0*a), dot(d,n) / (2.0*b));
+      float vv = dot(v,v);
+      if (vv > 0.25) continue;
+      vec3 c = texture(u_src, (px + d) / u_res).rgb;
+      float z, vxx, vyy;
+      vxx = zeta - eta*v.x*v.x; vyy = zeta - eta*v.y*v.y;
+      z = max(0.0,  v.y + vxx); w[0] = z*z;
+      z = max(0.0, -v.x + vyy); w[2] = z*z;
+      z = max(0.0, -v.y + vxx); w[4] = z*z;
+      z = max(0.0,  v.x + vyy); w[6] = z*z;
+      vec2 r = 0.70710678 * vec2(v.x - v.y, v.x + v.y);
+      vxx = zeta - eta*r.x*r.x; vyy = zeta - eta*r.y*r.y;
+      z = max(0.0,  r.y + vxx); w[1] = z*z;
+      z = max(0.0, -r.x + vyy); w[3] = z*z;
+      z = max(0.0, -r.y + vxx); w[5] = z*z;
+      z = max(0.0,  r.x + vyy); w[7] = z*z;
+      float sum = 0.0;
+      for (int k = 0; k < 8; k++) sum += w[k];
+      float g = exp(-3.125*vv) / max(sum, 1e-6);
+      for (int k = 0; k < 8; k++) { float wk = w[k]*g; m[k] += vec4(c*wk, wk); s[k] += c*c*wk; }
+    }
+  }
+  vec4 o = vec4(0.0);
+  for (int k = 0; k < 8; k++) {
+    if (m[k].w < 1e-6) continue;
+    vec3 mu = m[k].rgb / m[k].w;
+    vec3 var = abs(s[k] / m[k].w - mu*mu);
+    float s2 = var.r + var.g + var.b;
+    float wt = 1.0 / (1.0 + pow(u_hard * 1000.0 * s2, 0.5 * u_q));
+    o += vec4(mu*wt, wt);
+  }
+  fragColor = vec4(o.w > 1e-6 ? o.rgb / o.w : texture(u_src, px/u_res).rgb, 1.0);
+}`;
+
+FS.streak = COMMON + `
+uniform sampler2D u_flow, u_col; uniform float u_len, u_cell, u_step, u_seed, u_gain;
+vec2 tanAt(vec2 p){ vec2 t = texture(u_flow, p / u_res).xy*2.0 - 1.0; float l = length(t); return l > 1e-3 ? t/l : vec2(1.0, 0.0); }
+float nz(vec2 p){ return vnoise(p / u_cell + u_seed); }
+void main(){
+  vec2 p0 = gl_FragCoord.xy;
+  float sig = max(u_len * 0.5, 0.5);
+  float sn = nz(p0), sw = 1.0, sw2 = 1.0;
+  vec3 sc = texture(u_col, p0 / u_res).rgb;
+  vec2 t0 = tanAt(p0);
+  for (int dirI = 0; dirI < 2; dirI++) {
+    vec2 p = p0; vec2 t = dirI == 0 ? t0 : -t0;
+    for (int i = 1; i <= 40; i++) {
+      float dist = float(i) * u_step;
+      if (dist > u_len) break;
+      vec2 tn = tanAt(p + t * u_step * 0.5);
+      if (dot(tn, t) < 0.0) tn = -tn;
+      t = tn;
+      p += t * u_step;
+      float w = exp(-dist*dist / (2.0*sig*sig));
+      sn += nz(p) * w; sc += texture(u_col, p / u_res).rgb * w; sw += w; sw2 += w*w;
+    }
+  }
+  float avg = sn / sw;
+  float neff = sw*sw / sw2;
+  float indep = max(1.0, neff * min(1.0, u_step / u_cell));
+  float nn = clamp(0.5 + (avg - 0.5) * sqrt(indep) * u_gain, 0.0, 1.0);
+  fragColor = vec4(sc / sw, nn);
+}`;
+
+const FINAL_HEAD = COMMON + `
+uniform sampler2D u_src, u_akf, u_blur, u_streak;
+uniform float u_k, u_r, u_detail, u_tex, u_col, u_edge, u_seed;
+vec3 AKF(vec2 p){ return texture(u_akf, p / u_res).rgb; }
+vec3 BLR(vec2 p){ return texture(u_blur, p / u_res).rgb; }
+vec4 STK(vec2 p){ return texture(u_streak, p / u_res); }
+uniform sampler2D u_flow;
+vec2 TAN(vec2 p){ vec2 t = texture(u_flow, p / u_res).xy*2.0 - 1.0; float l = length(t); return l > 1e-3 ? t/l : vec2(1.0, 0.0); }
+float inkLines(vec2 px, float lo, float hi){ return smoothstep(lo, hi, luma(BLR(px)) - luma(AKF(px))); }
+// one layer of brush dabs: returns (centre.xy, random, coverage)
+vec4 dab(vec2 px, float cs, float seed, float elong, float sz){
+  vec2 i = floor(px / cs);
+  float bz = -1.0; vec4 res = vec4(0.0);
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    vec2 id = i + vec2(float(x), float(y));
+    vec3 h = hash32(id + seed);
+    vec2 ctr = (id + 0.1 + 0.8*h.xy) * cs;
+    vec2 t = TAN(ctr); vec2 n = vec2(-t.y, t.x);
+    vec2 d = px - ctr;
+    float base = cs * sz * (0.8 + 0.4*h.z);
+    vec2 q = vec2(dot(d, t) / (base*elong), dot(d, n) / (base/elong));
+    float rr = dot(q, q) + (vnoise(px / (1.4*u_k) + seed) - 0.5) * 0.3;
+    float z = fract(h.z * 7.31 + h.x * 3.7);
+    if (rr < 1.0 && z > bz) { bz = z; res = vec4(ctr, fract(h.x*13.7 + h.y*5.1), smoothstep(1.0, 0.72, rr)); }
+  }
+  return res;
+}
+float paperH(vec2 px){
+  float n = fbm(px / (5.0*u_k) + 3.1)*0.55 + vnoise(px / (1.3*u_k))*0.25 + fbm(px / (18.0*u_k) + 7.7)*0.2;
+  return clamp(0.5 + (n - 0.5)*1.8, 0.0, 1.0);
+}
+`;
+
+FS.oil = FINAL_HEAD + `
+float weave(vec2 px){
+  vec2 q = px / (2.4*u_k) + vec2(vnoise(px/(23.0*u_k)), vnoise(px/(23.0*u_k) + 9.0)) * 0.8;
+  float cell = mod(floor(q.x) + floor(q.y), 2.0);
+  float wx = abs(sin(q.x * 3.14159)), wy = abs(sin(q.y * 3.14159));
+  return mix(wy, wx, cell) * (0.8 + 0.2*hash12(floor(q)));
+}
+vec3 paintCol(vec2 px){ vec4 s = STK(px); return mix(AKF(px), s.rgb, 0.65); }
+float height(vec2 px){
+  vec4 s = STK(px);
+  float l = luma(mix(AKF(px), s.rgb, 0.65));
+  float body = smoothstep(0.25, 0.75, s.a);
+  return s.a * (0.08 + 0.45*u_tex) + l * 0.55 * u_edge + weave(px) * 0.12 * (1.0 - body) * (0.3 + u_tex);
+}
+void main(){
+  vec2 px = gl_FragCoord.xy;
+  vec3 c = paintCol(px);
+  vec4 s = STK(px);
+  c *= 1.0 + (s.a - 0.5) * 0.05;
+  c = satAdj(c, 0.75 + u_col*0.9);
+  c = mix(c, c * vec3(1.04, 1.0, 0.93), 0.5);
+  c = clamp((c - 0.5) * 1.06 + 0.5, 0.0, 1.0);
+  float e = 1.0;
+  float hx = height(px + vec2(e,0.0)) - height(px - vec2(e,0.0));
+  float hy = height(px + vec2(0.0,e)) - height(px - vec2(0.0,e));
+  float bump = 1.1 / sqrt(u_k);
+  vec3 N = normalize(vec3(-hx*bump, -hy*bump, 1.0));
+  vec3 L = normalize(vec3(-0.6, 0.7, 0.9));
+  vec3 H = normalize(L + vec3(0.0, 0.0, 1.0));
+  float shade = max(dot(N, L), 0.0) / L.z;
+  float spec = max(0.0, pow(max(dot(N, H), 0.0), 36.0) - pow(H.z, 36.0));
+  c = c * mix(1.0, shade, 0.6) + spec * (0.10 + 0.25*u_tex) * vec3(1.0, 0.98, 0.94);
+  fragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+}`;
+
+FS.watercolour = FINAL_HEAD + `
+void main(){
+  vec2 px = gl_FragCoord.xy;
+  vec2 wob = (vec2(vnoise(px/(9.0*u_k)), vnoise(px/(9.0*u_k) + 31.7)) - 0.5) * 2.0 * (0.6 + 1.4*u_edge) * u_k;
+  vec3 c = AKF(px + wob);
+  vec3 cb = BLR(px + wob);
+  float wet = smoothstep(0.5, 0.78, fbm(px/(110.0*u_k) + 5.0));
+  vec3 cw = mix(c, cb, wet*0.6);
+  cw = satAdj(cw, 0.85 + u_col*0.85);
+  cw = 1.0 - (1.0 - cw) * 0.9;
+  float d = 1.0;
+  float edgeDark = max(0.0, luma(cb) - luma(c));
+  float edgeAny = length(c - cb);
+  d += (edgeDark*3.5 + edgeAny*1.0) * (0.25 + 1.9*u_edge) * (1.0 - wet*0.75);
+  d += (fbm(px/(70.0*u_k) + 11.0) - 0.5) * 0.9 * u_tex;
+  d += (vnoise(px/(2.2*u_k) + 4.0)*0.5 + fbm(px/(7.0*u_k) + 2.0)*0.5 - 0.5) * 0.45 * u_tex;
+  float h = paperH(px);
+  d += (0.5 - h) * 0.9 * u_tex;
+  d = max(d, 0.0);
+  vec3 o = cw - (cw - cw*cw) * (d - 1.0);
+  vec3 paper = vec3(0.985, 0.975, 0.952);
+  o = clamp(o, 0.0, 1.0) * paper * (0.94 + 0.06*h);
+  fragColor = vec4(o, 1.0);
+}`;
+
+FS.gouache = FINAL_HEAD + `
+void main(){
+  vec2 px = gl_FragCoord.xy;
+  vec4 s = STK(px);
+  vec3 c = mix(AKF(px), s.rgb, 0.35);
+  vec3 cb = BLR(px);
+  c = satAdj(c, 0.95 + u_col*0.9);
+  float levels = mix(4.0, 12.0, u_detail);
+  float l = luma(c);
+  float fl = fract(l*levels);
+  float q = (floor(l*levels) + smoothstep(0.3, 0.7, fl)) / levels;
+  c = clamp(c * (q + 0.03) / (l + 0.03), 0.0, 1.0);
+  c = mix(c, vec3(0.97, 0.955, 0.925), 0.07);
+  c = pow(c, vec3(0.93));
+  c *= 1.0 + (s.a - 0.5) * 0.16 * u_tex;
+  float e = clamp(length(AKF(px) - cb) * 3.0, 0.0, 1.0);
+  c *= 1.0 - e * 0.07 * u_edge;
+  float h = paperH(px);
+  float dry = e * smoothstep(0.42, 0.12, s.a) * u_edge;
+  vec3 paper = vec3(0.95, 0.94, 0.91) * (0.95 + 0.05*h);
+  c = mix(c, paper, clamp(dry * 0.85, 0.0, 1.0));
+  c *= 0.965 + 0.035*h * (0.5 + u_tex);
+  fragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+}`;
+
+FS.pastel = FINAL_HEAD + `
+void main(){
+  vec2 px = gl_FragCoord.xy;
+  vec4 s = STK(px);
+  vec3 cb = BLR(px);
+  vec3 c = mix(mix(AKF(px), s.rgb, 0.5), cb, 0.25);
+  c = satAdj(c, 0.9 + u_col*0.8);
+  c = mix(c, vec3(1.0), 0.06);
+  c *= 0.94 + 0.12*s.a;
+  float line = smoothstep(0.015, 0.09, luma(cb) - luma(AKF(px))) * u_edge;
+  c *= 1.0 - line * 0.45;
+  float tooth = vnoise(px/(1.5*u_k) + 2.0)*0.5 + fbm(px/(4.0*u_k))*0.5;
+  float v = tooth*0.55 + s.a*0.45;
+  float thr = mix(0.08, 0.42, u_tex);
+  float m = smoothstep(thr - 0.06, thr + 0.06, v);
+  vec3 paper = mix(vec3(0.78, 0.76, 0.72), c, 0.35) * (0.95 + 0.1*tooth);
+  fragColor = vec4(clamp(mix(paper, c, m), 0.0, 1.0), 1.0);
+}`;
+
+FS.pencil = FINAL_HEAD + `
+void main(){
+  vec2 px = gl_FragCoord.xy;
+  vec3 a = AKF(px);
+  vec3 cb = BLR(px);
+  float g = luma(a);
+  g = clamp((g - 0.5) * 1.15 + 0.55, 0.0, 1.0);
+  float dark = smoothstep(0.12, 1.0, 1.0 - g);
+  vec4 s = STK(px);
+  float tooth = vnoise(px/(1.2*u_k) + 5.0);
+  float h1 = smoothstep(1.0 - dark - 0.14, 1.0 - dark + 0.14, s.a);
+  vec2 q = px / u_k;
+  float cross = 0.5 + 0.5*sin((q.x - q.y) * 1.25 + vnoise(px/(9.0*u_k))*4.0);
+  float h2 = smoothstep(0.5, 0.85, dark) * smoothstep(0.55, 0.85, cross);
+  float mark = clamp(h1*0.85 + h2*0.6, 0.0, 1.0) * (0.5 + 0.5*tooth) * (0.5 + u_tex);
+  float dog = luma(cb) - luma(a);
+  float line = smoothstep(0.012, 0.05 + (1.0 - u_detail)*0.04, dog) * (0.2 + 0.8*u_edge);
+  float graphite = clamp(mark*0.62 + line*0.85*(0.6 + 0.4*tooth), 0.0, 1.0);
+  vec3 lead = mix(vec3(0.21, 0.22, 0.25), satAdj(a, 1.3) * 0.8, u_col);
+  vec3 paper = vec3(0.975, 0.97, 0.955) * (0.975 + 0.025*tooth);
+  fragColor = vec4(mix(paper, lead, graphite), 1.0);
+}`;
+
+FS.vangogh = FINAL_HEAD + `
+float height(vec2 px){ vec4 s = STK(px); return s.a * (0.3 + 0.9*u_tex) + luma(s.rgb) * 0.3; }
+void main(){
+  vec2 px = gl_FragCoord.xy;
+  vec4 s = STK(px);
+  vec3 c = mix(AKF(px), s.rgb, 0.55);
+  c = satAdj(c, 1.15 + u_col*0.9);
+  float l = luma(c);
+  c = mix(c, c * vec3(0.78, 0.9, 1.3), (1.0 - l) * 0.45);
+  c = mix(c, c * vec3(1.15, 1.06, 0.72), l * 0.35);
+  c *= mix(1.0, 0.82 + 0.36*s.a, 0.4 + 0.6*u_tex);
+  c *= mix(1.0, smoothstep(0.0, 0.12, s.a), 0.25*u_tex);
+  float hx = height(px + vec2(1.0, 0.0)) - height(px - vec2(1.0, 0.0));
+  float hy = height(px + vec2(0.0, 1.0)) - height(px - vec2(0.0, 1.0));
+  float b = 1.2 / sqrt(u_k);
+  vec3 N = normalize(vec3(-hx*b, -hy*b, 1.0));
+  vec3 L = normalize(vec3(-0.6, 0.7, 0.9));
+  vec3 H = normalize(L + vec3(0.0, 0.0, 1.0));
+  float shade = max(dot(N, L), 0.0) / L.z;
+  float spec = max(0.0, pow(max(dot(N, H), 0.0), 30.0) - pow(H.z, 30.0));
+  c = c * mix(1.0, shade, 0.55) + spec * 0.2;
+  float line = inkLines(px, 0.02, 0.09) * u_edge;
+  c = mix(c, vec3(0.08, 0.1, 0.22), line * 0.8);
+  fragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+}`;
+
+FS.monet = FINAL_HEAD + `
+void main(){
+  vec2 px = gl_FragCoord.xy;
+  vec3 base = mix(BLR(px), AKF(px), 0.4);
+  vec3 canvasC = vec3(0.93, 0.9, 0.82);
+  vec3 c = mix(base, canvasC, u_edge * 0.6);
+  float cs = max(4.0*u_k, u_r * 2.6);
+  for (int L = 0; L < 3; L++) {
+    float fl = float(L);
+    vec4 d = dab(px, cs * (1.25 - 0.22*fl), 1.7 + fl*11.3, 1.6, 0.62);
+    vec3 col = AKF(d.xy);
+    vec3 j = hash32(d.xy + fl);
+    col = satAdj(col, 1.15) * (1.0 + (j - 0.5) * 0.55 * u_tex);
+    col = mix(col, col.gbr, step(0.93 - 0.08*u_tex, d.z) * 0.35);
+    float cov = d.w * (L == 2 ? 1.0 - 0.7*u_edge : 1.0);
+    c = mix(c, col, cov);
+  }
+  c = satAdj(c, 1.0 + u_col*0.8);
+  c = mix(c, vec3(1.0, 0.98, 0.94), 0.1);
+  c += vec3(0.02, -0.01, 0.05) * (1.0 - luma(c));
+  fragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+}`;
+
+FS.turner = FINAL_HEAD + `
+void main(){
+  vec2 px = gl_FragCoord.xy;
+  vec4 s = STK(px);
+  vec3 c = mix(AKF(px), s.rgb, 0.6);
+  vec3 cb = BLR(px);
+  c = mix(c, cb, 0.3 + 0.4*(1.0 - u_detail));
+  vec3 glow = max(cb - 0.5, 0.0) * 2.0;
+  c = 1.0 - (1.0 - c) * (1.0 - glow * (0.3 + 0.6*u_edge));
+  float l = luma(c);
+  vec3 grade = l < 0.5 ? mix(vec3(0.2, 0.14, 0.1), vec3(0.78, 0.52, 0.25), l*2.0)
+                       : mix(vec3(0.78, 0.52, 0.25), vec3(1.0, 0.95, 0.8), (l - 0.5)*2.0);
+  c = mix(grade, c, 0.2 + 0.6*u_col);
+  vec2 uv = px / u_res;
+  float sun = 1.0 - smoothstep(0.0, 0.75, length((uv - vec2(0.6, 0.68)) * vec2(1.0, 1.3)));
+  c = mix(c, vec3(1.0, 0.94, 0.76), sun * 0.35 * (0.4 + 0.6*u_edge));
+  c *= 1.0 + (s.a - 0.5) * 0.14 * u_tex;
+  c *= 0.97 + 0.04 * paperH(px) * u_tex;
+  fragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+}`;
+
+FS.klimt = FINAL_HEAD + `
+void main(){
+  vec2 px = gl_FragCoord.xy;
+  vec3 a = AKF(px); vec3 cb = BLR(px);
+  float l = luma(a);
+  float sat = max(a.r, max(a.g, a.b)) - min(a.r, min(a.g, a.b));
+  float gT = mix(0.1, 0.45, u_edge);
+  float goldM = smoothstep(0.2, 0.32, l) * (1.0 - smoothstep(gT, gT + 0.12, sat)) * (1.0 - smoothstep(0.86, 0.97, l));
+  vec2 leafId = floor(px / (34.0*u_k));
+  float leaf = 0.85 + 0.25*hash12(leafId + 2.0);
+  float flake = vnoise(px / (2.5*u_k)) * 0.5 + fbm(px / (12.0*u_k)) * 0.5;
+  vec3 gold = mix(vec3(0.45, 0.3, 0.06), vec3(1.0, 0.84, 0.42), clamp(l*1.1 + 0.15, 0.0, 1.0));
+  gold *= leaf * (0.8 + 0.4*flake);
+  gold += pow(flake, 4.0) * 0.6 * vec3(1.0, 0.9, 0.6);
+  float cs = 5.0*u_r + 8.0*u_k;
+  vec2 p = px / cs; p.x += mod(floor(p.y), 2.0) * 0.5;
+  vec2 cid = floor(p); vec2 f = (fract(p) - 0.5) * 2.0;
+  float h = hash12(cid + 11.0);
+  float d = length(f);
+  float ang = atan(f.y, f.x);
+  float orn = 0.0, fill = 0.0;
+  if (h < 0.3) orn = lineMask(fract(d*2.2 + 0.2) - 0.5, 0.16) * step(d, 0.92);
+  else if (h < 0.55) orn = lineMask(fract(d*2.0 - ang/6.2832) - 0.5, 0.18) * step(d, 0.9);
+  else if (h < 0.75) orn = lineMask(fract(max(abs(f.x), abs(f.y))*2.0 + 0.25) - 0.5, 0.14);
+  else { orn = lineMask(d - 0.68, 0.09); fill = 1.0 - smoothstep(0.26, 0.3, d); }
+  float h2 = hash12(cid + 5.0);
+  vec3 fillC = h2 < 0.3 ? vec3(0.1, 0.09, 0.09) : h2 < 0.55 ? vec3(0.62, 0.13, 0.1) : h2 < 0.8 ? vec3(0.16, 0.3, 0.55) : vec3(0.82, 0.82, 0.8);
+  vec3 gp = mix(gold, vec3(0.22, 0.14, 0.04), orn * 0.85 * u_tex);
+  gp = mix(gp, fillC, fill * u_tex);
+  float ts = max(4.0*u_k, u_r * 1.3);
+  vec2 tid = floor(px / ts); vec2 tf = fract(px / ts);
+  vec3 tc = satAdj(AKF((tid + 0.5) * ts), 1.3 + 0.6*u_col);
+  tc *= 0.88 + 0.24*hash12(tid + 7.0);
+  float g = smoothstep(0.0, 0.12, tf.x) * smoothstep(1.0, 0.88, tf.x) * smoothstep(0.0, 0.12, tf.y) * smoothstep(1.0, 0.88, tf.y);
+  vec3 mosaic = mix(vec3(0.5, 0.4, 0.2), tc, g);
+  vec3 paint = satAdj(mix(a, cb, 0.2), 1.1);
+  vec3 c = mix(mosaic, gp, goldM);
+  c = mix(c, paint * 0.85, 1.0 - smoothstep(0.12, 0.22, l));
+  c = mix(c, paint, smoothstep(0.86, 0.97, l) * (1.0 - goldM));
+  c *= 1.0 - inkLines(px, 0.02, 0.1) * 0.55;
+  fragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+}`;
+
+FS.picasso = FINAL_HEAD + `
+const vec3 PAL[8] = vec3[8](vec3(0.73,0.57,0.33), vec3(0.43,0.30,0.18), vec3(0.14,0.12,0.11), vec3(0.53,0.54,0.46),
+                            vec3(0.91,0.85,0.71), vec3(0.34,0.41,0.50), vec3(0.71,0.37,0.23), vec3(0.20,0.32,0.56));
+void main(){
+  vec2 px = gl_FragCoord.xy;
+  float cs = 5.0*u_r + 30.0*u_k;
+  vec2 g = px / cs; vec2 i = floor(g), f = fract(g);
+  float d1 = 9.0, d2 = 9.0; vec2 bid = vec2(0.0), bpt = vec2(0.0);
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    vec2 o = vec2(float(x), float(y));
+    vec2 pt = o + 0.15 + 0.7*hash22(i + o);
+    float d = length(pt - f);
+    if (d < d1) { d2 = d1; d1 = d; bid = i + o; bpt = pt; } else if (d < d2) d2 = d;
+  }
+  float edge = (d2 - d1) * cs * 0.5;
+  vec2 sp = px + (hash22(bid + 9.1) - 0.5) * cs * 0.45;
+  vec3 c = AKF(sp);
+  vec2 dir = normalize(hash22(bid + 4.2) - 0.5 + 1e-4);
+  c *= 0.82 + 0.5 * dot(f - bpt, dir) * (0.5 + 0.5*hash12(bid));
+  vec3 best = PAL[0]; float bd = 1e9;
+  for (int k = 0; k < 8; k++) { vec3 e = (c - PAL[k]) * vec3(0.9, 1.2, 0.7); float dd = dot(e, e); if (dd < bd) { bd = dd; best = PAL[k]; } }
+  c = mix(best, c, 0.2 + 0.6*u_col);
+  vec4 s = STK(sp);
+  c *= 1.0 + (s.a - 0.5) * 0.3 * u_tex;
+  float fl = (1.0 - smoothstep(0.6*u_k, 1.8*u_k, edge)) * step(0.45, hash12(bid + 2.7)) * 0.8;
+  float cl = smoothstep(0.02, 0.07, luma(BLR(sp)) - luma(AKF(sp))) * u_edge;
+  c = mix(c, vec3(0.1, 0.08, 0.07), clamp(fl*0.75 + cl, 0.0, 1.0));
+  c *= 0.97 + 0.04 * paperH(px);
+  fragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+}`;
+
+FS.hokusai = FINAL_HEAD + `
+const vec3 HP[8] = vec3[8](vec3(0.11,0.20,0.36), vec3(0.30,0.45,0.60), vec3(0.62,0.72,0.76), vec3(0.93,0.89,0.79),
+                           vec3(0.78,0.64,0.44), vec3(0.70,0.32,0.26), vec3(0.13,0.12,0.13), vec3(0.42,0.46,0.32));
+void main(){
+  vec2 px = gl_FragCoord.xy;
+  vec3 a = AKF(px);
+  vec3 a2 = satAdj(a, 1.2);
+  vec3 best = HP[0]; float bd = 1e9;
+  for (int k = 0; k < 8; k++) { vec3 e = (a2 - HP[k]) * vec3(0.9, 1.2, 0.8); float dd = dot(e, e); if (dd < bd) { bd = dd; best = HP[k]; } }
+  vec3 c = mix(best, a, 0.12 + 0.5*u_col);
+  float top = smoothstep(0.55, 1.0, px.y / u_res.y);
+  float skyish = clamp(smoothstep(0.0, 0.08, a.b - a.r) + smoothstep(0.7, 0.88, luma(a)), 0.0, 1.0);
+  c = mix(c, HP[0], top * 0.5 * skyish);
+  float grain = vnoise(vec2(px.x / (60.0*u_k), px.y / (2.5*u_k)) + vnoise(px / (80.0*u_k)) * 3.0);
+  c *= 1.0 - (grain - 0.5) * 0.1 * u_tex;
+  c *= 0.97 + 0.05 * fbm(px / (3.0*u_k)) * u_tex;
+  float line = smoothstep(0.015, 0.045, luma(BLR(px)) - luma(a)) * (0.3 + 0.7*u_edge);
+  c = mix(c, vec3(0.12, 0.11, 0.12), line);
+  c = mix(c, c * vec3(1.0, 0.97, 0.9), 0.5);
+  fragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+}`;
+
+FS.seurat = FINAL_HEAD + `
+void main(){
+  vec2 px = gl_FragCoord.xy;
+  vec3 canvasC = vec3(0.95, 0.92, 0.84);
+  vec3 c = mix(BLR(px), canvasC, 0.1 + 0.5*u_edge);
+  float cs = max(3.5*u_k, u_r * 2.6);
+  for (int L = 0; L < 3; L++) {
+    float fl = float(L);
+    vec4 d = dab(px, cs * (1.1 - 0.12*fl), 3.3 + fl*17.1, 1.0, 0.45);
+    vec3 col = satAdj(AKF(d.xy), 1.5 + u_col);
+    float pick = d.z;
+    if (pick < 0.25*u_tex) col = mix(col, col.brg, 0.45);
+    else if (pick < 0.5*u_tex) col = mix(col, vec3(1.0, 0.97, 0.88), 0.4);
+    col *= 0.88 + 0.24*hash12(d.xy);
+    float cov = d.w * (L == 2 ? 1.0 - 0.6*u_edge : 1.0);
+    c = mix(c, col, cov);
+  }
+  fragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+}`;
+
+FS.warhol = FINAL_HEAD + `
+void main(){
+  vec2 uv = gl_FragCoord.xy / u_res;
+  vec2 q = floor(uv * 2.0);
+  vec2 spx = fract(uv * 2.0) * u_res;
+  vec3 a = AKF(spx);
+  float l = luma(a);
+  float sm = mix(0.08, 0.01, u_detail);
+  float t1 = smoothstep(0.3 - sm, 0.3 + sm, l), t2 = smoothstep(0.5 - sm, 0.5 + sm, l), t3 = smoothstep(0.7 - sm, 0.7 + sm, l);
+  int p = int(q.x + q.y * 2.0);
+  vec3 c0, c1, c2, c3;
+  if (p == 0)      { c0 = vec3(0.35,0.05,0.10); c1 = vec3(0.95,0.25,0.15); c2 = vec3(1.0,0.80,0.10); c3 = vec3(0.70,0.95,1.0); }
+  else if (p == 1) { c0 = vec3(0.05,0.25,0.15); c1 = vec3(0.95,0.45,0.75); c2 = vec3(0.30,0.75,0.95); c3 = vec3(1.0,0.95,0.60); }
+  else if (p == 2) { c0 = vec3(0.13,0.05,0.35); c1 = vec3(0.93,0.20,0.55); c2 = vec3(1.0,0.62,0.15); c3 = vec3(1.0,0.93,0.35); }
+  else             { c0 = vec3(0.03,0.20,0.45); c1 = vec3(0.10,0.65,0.85); c2 = vec3(0.55,0.90,0.35); c3 = vec3(1.0,0.98,0.85); }
+  vec3 c = mix(mix(mix(c0, c1, t1), c2, t2), c3, t3);
+  c = mix(c, satAdj(a, 1.6), u_col * 0.4);
+  vec2 off = vec2(4.0, -3.0) * u_k * u_tex * 2.0;
+  float la = luma(AKF(spx + off));
+  float ink = 1.0 - smoothstep(0.2 - sm, 0.2 + sm, la);
+  ink = max(ink, smoothstep(0.03, 0.08, luma(BLR(spx + off)) - la) * u_edge);
+  c = mix(c, vec3(0.05, 0.05, 0.06), ink * (0.4 + 0.6*u_edge));
+  fragColor = vec4(c, 1.0);
+}`;
+
+FS.display = COMMON + `
+uniform sampler2D u_out, u_src; uniform float u_split;
+void main(){
+  vec2 uv = gl_FragCoord.xy / u_res;
+  vec3 c = uv.x < u_split ? texture(u_src, uv).rgb : texture(u_out, uv).rgb;
+  fragColor = vec4(c, 1.0);
+}`;
+
+function compile(type, src) {
+  const sh = gl.createShader(type);
+  gl.shaderSource(sh, src); gl.compileShader(sh);
+  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+  return sh;
+}
+const vs = compile(gl.VERTEX_SHADER, VS);
+const progs = {};
+function prog(name) {
+  if (progs[name]) return progs[name];
+  const p = gl.createProgram();
+  gl.attachShader(p, vs); gl.attachShader(p, compile(gl.FRAGMENT_SHADER, FS[name]));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const P = { p, loc: {} };
+  const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++) { const u = gl.getActiveUniform(p, i); P.loc[u.name] = gl.getUniformLocation(p, u.name); }
+  return progs[name] = P;
+}
+
+const vao = gl.createVertexArray();
+gl.bindVertexArray(vao);
+const vb = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, vb);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0);
+gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+function makeTex(w, h, internal, type, filter) {
+  const t = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texImage2D(gl.TEXTURE_2D, 0, internal, w, h, 0, gl.RGBA, type, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return t;
+}
+function makeTarget(w, h, kind) {
+  const tex = kind === 'tensor'
+    ? makeTex(w, h, tensorFmt.internal, tensorFmt.type, gl.LINEAR)
+    : makeTex(w, h, gl.RGBA8, gl.UNSIGNED_BYTE, kind === 'nearest' ? gl.NEAREST : gl.LINEAR);
+  const fb = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  return { tex, fb };
+}
+
+let W = 0, H = 0, srcTex = null, T = null;
+function setupTargets(w, h) {
+  if (T) for (const k in T) { gl.deleteTexture(T[k].tex); gl.deleteFramebuffer(T[k].fb); }
+  T = {
+    t0: makeTarget(w, h, 'tensor'), t1: makeTarget(w, h, 'tensor'),
+    flow: makeTarget(w, h, 'nearest'), akf: makeTarget(w, h), tmp: makeTarget(w, h),
+    blur: makeTarget(w, h), streak: makeTarget(w, h), out: makeTarget(w, h),
+  };
+}
+
+function run(name, target, uniforms, textures) {
+  const P = prog(name);
+  gl.useProgram(P.p);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, target ? target.fb : null);
+  gl.viewport(0, 0, W, H);
+  let unit = 0;
+  for (const k in textures) {
+    gl.activeTexture(gl.TEXTURE0 + unit);
+    gl.bindTexture(gl.TEXTURE_2D, textures[k]);
+    if (P.loc[k]) gl.uniform1i(P.loc[k], unit);
+    unit++;
+  }
+  const all = Object.assign({ u_res: [W, H] }, uniforms);
+  for (const k in all) {
+    const l = P.loc[k]; if (!l) continue;
+    const v = all[k];
+    if (typeof v === 'number') gl.uniform1f(l, v);
+    else if (v.length === 2) gl.uniform2fv(l, v);
+    else if (v.length === 3) gl.uniform3fv(l, v);
+  }
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+
+const raf = () => new Promise(r => requestAnimationFrame(() => r()));
+let gen = 0, painted = false;
+
+async function paint() {
+  if (!srcTex) return;
+  const my = ++gen;
+  const M = MEDIA[medium], v = values[medium];
+  const k = Math.max(W, H) / 1200;
+  const det = v.detail / 100;
+  const r = Math.max(1.5, (1.5 + v.brush * 0.5) * k * M.rMul);
+  showBusy(true, 0.05);
+  await raf(); if (my !== gen) return;
+
+  const enc = { u_encS: tensorFmt.encS, u_encB: tensorFmt.encB };
+  run('tensor', T.t0, enc, { u_src: srcTex });
+  const ts = (4.5 - 3.0 * det) * k * (M.tsMul || 1.0);
+  run('blur', T.t1, { u_dir: [1, 0], u_sigma: ts }, { u_tex: T.t0.tex });
+  run('blur', T.t0, { u_dir: [0, 1], u_sigma: ts }, { u_tex: T.t1.tex });
+  run('flow', T.flow, Object.assign({ u_eps: M.eps }, enc), { u_tensor: T.t0.tex });
+
+  const strips = 8, sh = Math.ceil(H / strips);
+  const akfU = { u_radius: r, u_q: 5 + 9 * det, u_hard: 8, u_step: Math.max(1, r / 6) };
+  gl.enable(gl.SCISSOR_TEST);
+  for (let i = 0; i < strips; i++) {
+    gl.scissor(0, i * sh, W, sh);
+    run('akf', T.akf, akfU, { u_src: srcTex, u_flow: T.flow.tex });
+    gl.flush();
+    showBusy(true, 0.1 + 0.75 * (i + 1) / strips);
+    await raf();
+    if (my !== gen) { gl.disable(gl.SCISSOR_TEST); return; }
+  }
+  gl.disable(gl.SCISSOR_TEST);
+
+  const bs = M.blur(r, k);
+  run('blur', T.tmp, { u_dir: [1, 0], u_sigma: bs }, { u_tex: T.akf.tex });
+  run('blur', T.blur, { u_dir: [0, 1], u_sigma: bs }, { u_tex: T.tmp.tex });
+  const len = (M.len || (q => q * 1.5))(r, k), cell = Math.max(1, (M.cell || (q => q * 0.35))(r, k));
+  run('streak', T.streak, { u_len: len, u_cell: cell, u_step: Math.max(1, len / 30), u_seed: 7.3, u_gain: M.gain || 1.2 },
+    { u_flow: T.flow.tex, u_col: T.akf.tex });
+  run(medium, T.out, {
+    u_k: k, u_r: r, u_detail: det, u_tex: v.texture / 100, u_col: v.colour / 100, u_edge: v.edges / 100, u_seed: 7.3,
+  }, { u_src: srcTex, u_akf: T.akf.tex, u_blur: T.blur.tex, u_streak: T.streak.tex, u_flow: T.flow.tex });
+  painted = true;
+  display();
+  showBusy(true, 1);
+  await raf();
+  if (my === gen) showBusy(false);
+}
+
+let split = 0, comparing = false;
+function display() {
+  if (!srcTex || !painted) return;
+  run('display', null, { u_split: comparing ? split : 0 }, { u_out: T.out.tex, u_src: srcTex });
+}
+
+function setImage(img, label) {
+  const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+  if (!iw || !ih) throw new Error('empty image');
+  const sc = Math.min(1, MAX_SIDE / Math.max(iw, ih));
+  W = Math.max(8, Math.round(iw * sc)); H = Math.max(8, Math.round(ih * sc));
+  const c2 = document.createElement('canvas');
+  c2.width = W; c2.height = H;
+  const cx = c2.getContext('2d');
+  cx.imageSmoothingQuality = 'high';
+  cx.fillStyle = '#fff'; cx.fillRect(0, 0, W, H);
+  cx.drawImage(img, 0, 0, W, H);
+  canvas.width = W; canvas.height = H;
+  if (srcTex) gl.deleteTexture(srcTex);
+  srcTex = makeTex(W, H, gl.RGBA8, gl.UNSIGNED_BYTE, gl.LINEAR);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, c2);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+  setupTargets(W, H);
+  painted = false;
+  $('meta').textContent = `${label} · ${W} × ${H} px`;
+  paint();
+}
+
+function loadSrc(src) {
+  return new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error('decode')); im.src = src; });
+}
+async function loadFile(file) {
+  if (!file || !/^image\//.test(file.type || 'image/')) { toast('That file is not a picture.'); return; }
+  const url = URL.createObjectURL(file);
+  try {
+    const im = await loadSrc(url);
+    const name = (file.name || 'Your picture').replace(/\.[^.]+$/, '');
+    fileBase = name.replace(/[^\w\- ]+/g, '').trim().slice(0, 60) || 'picture';
+    setImage(im, name.length > 28 ? name.slice(0, 27) + '…' : name);
+  } catch (e) {
+    toast('This browser cannot open that picture. Try a JPG or PNG.');
+  } finally { URL.revokeObjectURL(url); }
+}
+let fileBase = 'harbour';
+
+/* ---------- export ---------- */
+function exportBlob() {
+  return new Promise((res, rej) => {
+    const px = new Uint8Array(W * H * 4);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, T.out.fb);
+    gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    const c2 = document.createElement('canvas'); c2.width = W; c2.height = H;
+    const cx = c2.getContext('2d');
+    const id = cx.createImageData(W, H);
+    const row = W * 4;
+    for (let y = 0; y < H; y++) id.data.set(px.subarray((H - 1 - y) * row, (H - y) * row), y * row);
+    cx.putImageData(id, 0, 0);
+    c2.toBlob(b => b ? res(b) : rej(new Error('encode')), 'image/jpeg', 0.92);
+  });
+}
+async function save() {
+  if (!painted || gen === 0) return;
+  const btn = $('saveBtn'); btn.disabled = true;
+  try {
+    const blob = await exportBlob();
+    const filename = `${fileBase}-${medium}.jpg`;
+    let dl = null;
+    try { dl = window.claude && window.claude.use ? await window.claude.use('downloads') : null; } catch (e) { dl = null; }
+    if (dl) {
+      try { await dl.save({ filename, data: blob }); toast('Saved ' + filename); return; }
+      catch (e) {
+        if (e && e.code === 'declined') { toast('Save cancelled.'); return; }
+        if (e && e.code === 'rate_limited') { toast('A save box is already open.'); return; }
+      }
+    }
+    if (!window.claude) {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = filename;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      toast('Saved ' + filename);
+      return;
+    }
+    showModal(blob);
+  } catch (e) {
+    toast('Could not make the file. Try again.');
+  } finally { btn.disabled = false; }
+}
+let modalUrl = null;
+function showModal(blob) {
+  if (modalUrl) URL.revokeObjectURL(modalUrl);
+  modalUrl = URL.createObjectURL(blob);
+  $('modalImg').src = modalUrl;
+  $('modal').hidden = false;
+  $('modalClose').focus();
+}
+$('modalClose').addEventListener('click', () => { $('modal').hidden = true; });
+$('modal').addEventListener('click', e => { if (e.target === $('modal')) $('modal').hidden = true; });
+
+/* ---------- UI ---------- */
+let toastT = 0;
+function toast(msg) {
+  const t = $('toast'); t.textContent = msg; t.hidden = false;
+  clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, 2600);
+}
+function showBusy(on, frac) {
+  $('status').hidden = !on;
+  $('prog').style.width = on ? Math.round((frac || 0) * 100) + '%' : '0';
+}
+
+const groups = [{ el: $('media'), order: MEDIUM_ORDER, tab: $('tab-media') }, { el: $('artists'), order: ARTIST_ORDER, tab: $('tab-artists') }];
+let activeGroup = ARTIST_ORDER.includes(medium) ? 1 : 0;
+for (const g of groups) {
+  for (const m of g.order) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'medium'; b.dataset.m = m;
+    b.setAttribute('role', 'radio');
+    b.innerHTML = `<span class="sw ${MEDIA[m].sw}" aria-hidden="true"></span><span><b>${MEDIA[m].name}</b><small>${MEDIA[m].material}</small></span>`;
+    b.addEventListener('click', () => selectMedium(m));
+    g.el.appendChild(b);
+  }
+  g.el.addEventListener('keydown', e => {
+    const i = Math.max(0, g.order.indexOf(medium));
+    let j = -1;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowRight') j = (i + 1) % g.order.length;
+    if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') j = (i + g.order.length - 1) % g.order.length;
+    if (j >= 0) { e.preventDefault(); selectMedium(g.order[j]); g.el.children[j].focus(); }
+  });
+}
+function showGroup(n) {
+  activeGroup = n;
+  groups.forEach((g, i) => { g.el.hidden = i !== n; g.tab.setAttribute('aria-selected', i === n ? 'true' : 'false'); });
+}
+groups.forEach((g, i) => g.tab.addEventListener('click', () => {
+  showGroup(i);
+  if (!g.order.includes(medium)) selectMedium(g.order[0]);
+}));
+showGroup(activeGroup);
+
+function fmt(key, val) { return key === 'brush' ? 'No. ' + val : String(val); }
+function syncUI() {
+  for (const g of groups) {
+    const has = g.order.includes(medium);
+    for (const b of g.el.children) {
+      const on = b.dataset.m === medium;
+      b.setAttribute('aria-checked', on ? 'true' : 'false');
+      b.tabIndex = on || (!has && b === g.el.firstChild) ? 0 : -1;
+    }
+  }
+  const M = MEDIA[medium];
+  $('l-brush').textContent = M.labels.brush || 'Brush size';
+  $('l-texture').textContent = M.labels.texture;
+  $('l-colour').textContent = M.labels.colour;
+  $('l-edges').textContent = M.labels.edges;
+  for (const key of KEYS) { $('s-' + key).value = values[medium][key]; $('o-' + key).textContent = fmt(key, values[medium][key]); }
+}
+function selectMedium(m) {
+  if (m === medium) return;
+  medium = m; store.set('bw.medium', m); syncUI(); paint();
+}
+let deb = 0;
+for (const key of KEYS) {
+  $('s-' + key).addEventListener('input', e => {
+    values[medium][key] = +e.target.value;
+    $('o-' + key).textContent = fmt(key, values[medium][key]);
+    store.set('bw.v.' + medium, JSON.stringify(values[medium]));
+    clearTimeout(deb); deb = setTimeout(paint, 160);
+  });
+}
+$('resetBtn').addEventListener('click', () => {
+  values[medium] = { ...MEDIA[medium].d };
+  store.set('bw.v.' + medium, JSON.stringify(values[medium]));
+  syncUI(); paint();
+});
+
+$('loadBtn').addEventListener('click', () => $('file').click());
+$('file').addEventListener('change', e => { const f = e.target.files && e.target.files[0]; if (f) loadFile(f); e.target.value = ''; });
+$('saveBtn').addEventListener('click', save);
+
+const stage = $('stage');
+let dragDepth = 0;
+stage.addEventListener('dragenter', e => { e.preventDefault(); dragDepth++; $('drop').hidden = false; });
+stage.addEventListener('dragover', e => { e.preventDefault(); });
+stage.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; $('drop').hidden = true; } });
+stage.addEventListener('drop', e => {
+  e.preventDefault(); dragDepth = 0; $('drop').hidden = true;
+  const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+  if (f) loadFile(f);
+});
+document.addEventListener('paste', e => {
+  const items = (e.clipboardData && e.clipboardData.items) || [];
+  for (const it of items) if (it.kind === 'file' && /^image\//.test(it.type)) { loadFile(it.getAsFile()); e.preventDefault(); return; }
+});
+
+/* compare */
+const frame = $('frame');
+function setSplit(x) {
+  split = Math.min(1, Math.max(0, x));
+  $('split').style.left = (split * 100) + '%';
+  display();
+}
+$('cmpBtn').addEventListener('click', () => {
+  comparing = !comparing;
+  $('cmpBtn').setAttribute('aria-pressed', comparing ? 'true' : 'false');
+  frame.classList.toggle('comparing', comparing);
+  $('split').hidden = $('tagL').hidden = $('tagR').hidden = !comparing;
+  setSplit(0.5);
+});
+let dragging = false;
+function pointerX(e) { const r = canvas.getBoundingClientRect(); return (e.clientX - r.left) / r.width; }
+frame.addEventListener('pointerdown', e => { if (!comparing) return; dragging = true; frame.setPointerCapture(e.pointerId); setSplit(pointerX(e)); });
+frame.addEventListener('pointermove', e => { if (dragging) setSplit(pointerX(e)); });
+frame.addEventListener('pointerup', () => { dragging = false; });
+frame.addEventListener('pointercancel', () => { dragging = false; });
+
+canvas.addEventListener('webglcontextlost', e => {
+  e.preventDefault();
+  $('stage').innerHTML = '<div class="err">The graphics card reset while painting. Reload the page, then try a smaller brush or a smaller picture.</div>';
+});
+
+syncUI();
+loadSrc(SAMPLE).then(im => setImage(im, 'Sample photo')).catch(() => toast('Load a picture to start.'));
+})();
+</script>

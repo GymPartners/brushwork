@@ -1,0 +1,33 @@
+<!doctype html><meta charset="utf-8"><title>speed</title>
+<script type="module">
+import { loadEngine } from '../engine.js';
+window.runSpeed = async (url, maskUrl, faces, opts) => {
+  const t = [performance.now()];
+  const eng = await loadEngine();
+  const bmp = await createImageBitmap(await (await fetch(url)).blob());
+  const c = new OffscreenCanvas(bmp.width, bmp.height); const g = c.getContext('2d'); g.drawImage(bmp, 0, 0);
+  const img = { w: bmp.width, h: bmp.height, data: g.getImageData(0, 0, bmp.width, bmp.height).data };
+  let subject = null;
+  if (maskUrl) {
+    const m = await createImageBitmap(await (await fetch(maskUrl)).blob());
+    const mc = new OffscreenCanvas(m.width, m.height); const mg = mc.getContext('2d'); mg.drawImage(m, 0, 0);
+    const d = mg.getImageData(0, 0, m.width, m.height).data;
+    const mask = new Uint8Array(m.width * m.height); for (let i = 0; i < mask.length; i++) mask[i] = d[i * 4];
+    subject = { w: m.width, h: m.height, mask, faces };
+  }
+  t.push(performance.now());
+  const total = eng.start(img, subject, opts);
+  t.push(performance.now());
+  let frames = 0, prevMs = 0;
+  while (eng.step(Math.max(40, total / 120 | 0)) > 0) { const a = performance.now(); eng.preview(1080); prevMs += performance.now() - a; frames++; }
+  t.push(performance.now());
+  const fin = eng.finish();
+  t.push(performance.now());
+  const oc = new OffscreenCanvas(fin.w, fin.h);
+  oc.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(fin.data.buffer), fin.w, fin.h), 0, 0);
+  const jpg = await oc.convertToBlob({ type: 'image/jpeg', quality: 0.9 });
+  const buf = new Uint8Array(await jpg.arrayBuffer()); let s = ''; for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+  return { total, frames, prevMs, load: t[1] - t[0], plan: t[2] - t[1], paint: t[3] - t[2], finish: t[4] - t[3], w: fin.w, h: fin.h, jpg: btoa(s) };
+};
+window.ready = true;
+</script>

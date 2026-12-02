@@ -1,0 +1,17 @@
+<!doctype html><meta charset="utf-8"><title>subject</title>
+<script type="module">
+import { findSubject } from '../subject.js';
+window.runSubject = async (url) => {
+  const img = await createImageBitmap(await (await fetch(url)).blob());
+  const t0 = performance.now();
+  const r = await findSubject(img);
+  const ms = performance.now() - t0;
+  const c = new OffscreenCanvas(r.w, r.h), g = c.getContext('2d'), id = g.createImageData(r.w, r.h);
+  for (let i = 0; i < r.mask.length; i++) { id.data[i*4] = id.data[i*4+1] = id.data[i*4+2] = r.mask[i]; id.data[i*4+3] = 255; }
+  g.putImageData(id, 0, 0);
+  const b = await c.convertToBlob({ type: 'image/png' });
+  const png = btoa(String.fromCharCode(...new Uint8Array(await b.arrayBuffer())));
+  return { png, faces: r.faces, ms, w: r.w, h: r.h };
+};
+window.ready = true;
+</script>
