@@ -1,11 +1,17 @@
 # Brushwork
 
-Turns a photo into a loose oil or watercolour painting, one planned brush stroke
-at a time. It does not use a filter or an AI repaint. A Rust engine plans the
-strokes the way a painter would: value masses first, then big strokes, then
-detail near the subject, then accents. Oil mode paints with a wet bristle brush
-and thick lit impasto; watercolour mode builds transparent glazes over 300 gsm
-cold-press paper grain with capillary edge darkening and reserved white highlights.
+Turns a photo into a hand-painted artwork, one planned stroke at a time — no
+filters and no AI repainting. A Rust engine analyses the photo (value masses,
+flow directions, edges, subject focus) and paints it stroke by stroke across
+**7 physical mediums**:
+
+- **Oil** — wet bristle brush with thick lit impasto on woven canvas.
+- **Watercolour** — transparent glazes over 300 gsm cold-press paper with capillary edge darkening and reserved white highlights.
+- **Ink & Wash** — loose watercolour washes finished with crisp waterproof fountain-pen contours and shadow hatching.
+- **Graphite Pencil** — diagonal hatching, shadow cross-hatching, and crisp pencil contours on toothy sketch paper.
+- **Soft Pastel** — velvety dry chalk catching coarse toned-paper tooth.
+- **Charcoal & Chalk** — *trois crayons* chiaroscuro on warm tan laid paper (dark vine charcoal shadows, raw paper midtones, white chalk highlights).
+- **Palette Knife** — bold straight angular oil slabs with heavy scraped impasto ridges.
 
 The engine runs in the browser as WebAssembly. Photos stay on the device.
 
@@ -44,6 +50,7 @@ Command line:
 ```sh
 cargo run --release -p brushwork-cli -- photo.jpg -o painting.jpg
 cargo run --release -p brushwork-cli -- photo.jpg --medium watercolour -o watercolour.jpg
+# Mediums: oil | watercolour | inkwash | pencil | pastel | charcoal | knife
 ```
 
 Tests: `cargo test --release -p brushwork` and

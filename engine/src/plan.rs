@@ -129,6 +129,49 @@ pub enum Medium {
     #[default]
     Oil,
     Watercolour,
+    InkWash,
+    Pencil,
+    Pastel,
+    Charcoal,
+    Knife,
+}
+
+impl Medium {
+    pub fn from_id(id: u32) -> Self {
+        match id {
+            1 => Medium::Watercolour,
+            2 => Medium::InkWash,
+            3 => Medium::Pencil,
+            4 => Medium::Pastel,
+            5 => Medium::Charcoal,
+            6 => Medium::Knife,
+            _ => Medium::Oil,
+        }
+    }
+
+    pub fn from_name(s: &str) -> Self {
+        match s.trim().to_lowercase().as_str() {
+            "watercolour" | "watercolor" | "wc" => Medium::Watercolour,
+            "inkwash" | "ink-wash" | "ink_wash" | "ink" | "sketch" => Medium::InkWash,
+            "pencil" | "graphite" => Medium::Pencil,
+            "pastel" | "chalk" => Medium::Pastel,
+            "charcoal" | "trois-crayons" => Medium::Charcoal,
+            "knife" | "palette-knife" | "impasto" => Medium::Knife,
+            _ => Medium::Oil,
+        }
+    }
+
+    /// True for watercolour-family transparent media (Watercolour, Ink & Wash).
+    #[inline]
+    pub fn is_wash(self) -> bool {
+        matches!(self, Medium::Watercolour | Medium::InkWash)
+    }
+
+    /// True for dry-on-tooth media (Pencil, Pastel, Charcoal).
+    #[inline]
+    pub fn is_dry(self) -> bool {
+        matches!(self, Medium::Pencil | Medium::Pastel | Medium::Charcoal)
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -152,6 +195,43 @@ impl Default for Params {
 /// Warm off-white 300 gsm cold-press watercolour paper ground.
 pub fn paper_ground() -> Lab {
     linear_to_oklab([srgb_to_linear(0.975), srgb_to_linear(0.960), srgb_to_linear(0.930)])
+}
+
+/// Bright warm-white cartridge sketch paper for graphite pencil.
+pub fn sketch_ground() -> Lab {
+    linear_to_oklab([srgb_to_linear(0.965), srgb_to_linear(0.955), srgb_to_linear(0.935)])
+}
+
+/// Warm grey-taupe toned pastel paper (Canson Mi-Teintes style).
+pub fn pastel_ground() -> Lab {
+    linear_to_oklab([srgb_to_linear(0.45), srgb_to_linear(0.42), srgb_to_linear(0.38)])
+}
+
+/// Classic Renaissance warm mid-tone tan laid paper for charcoal & white chalk.
+pub fn charcoal_ground() -> Lab {
+    linear_to_oklab([srgb_to_linear(0.73), srgb_to_linear(0.64), srgb_to_linear(0.52)])
+}
+
+/// Choose the starting ground colour for any medium.
+pub fn ground_for(medium: Medium, oil_ground: Lab) -> Lab {
+    match medium {
+        Medium::Oil | Medium::Knife => oil_ground,
+        Medium::Watercolour | Medium::InkWash => paper_ground(),
+        Medium::Pencil => sketch_ground(),
+        Medium::Pastel => pastel_ground(),
+        Medium::Charcoal => charcoal_ground(),
+    }
+}
+
+/// Starting underpaint wash opacity for each medium.
+pub fn underpaint_for(medium: Medium) -> f32 {
+    match medium {
+        Medium::Oil | Medium::Knife => UNDERPAINT,
+        Medium::Watercolour | Medium::InkWash => UNDERPAINT_WC,
+        Medium::Pencil => 0.42,
+        Medium::Pastel => 0.44,
+        Medium::Charcoal => 0.22,
+    }
 }
 
 /// Warm ochre/sienna imprimatura, its value set near the picture's median so
@@ -300,6 +380,497 @@ fn stamp_wc(proxy: &mut Grid3, cov: &mut Plane, scale: f32, a: [f32; 2], b: [f32
     }
 }
 
+/// Soft pastel colour treatment: rich velvety chalk chroma, slightly lifted darks
+/// so dry pastel glows against toned paper.
+fn treat_pastel(c: Lab, palette: &[Lab], rng: &mut Rng, jitter: f32, pos: [f32; 2], scale: f32) -> Lab {
+    let mut l = (0.08 + c[0] * 0.90).clamp(0.06, 0.98);
+    let (mut a, mut b) = (c[1], c[2]);
+    let warm = smoothstep(0.55, 0.92, l);
+    let cool = 1.0 - smoothstep(0.14, 0.50, l);
+    b += 0.010 * warm - 0.018 * cool;
+    a += 0.004 * warm + 0.008 * cool;
+    // Velvety chalk chroma richness
+    let boost = 1.24;
+    a *= boost;
+    b *= boost;
+    let mut best = palette[0];
+    let mut bd = f32::MAX;
+    for p in palette {
+        let d = dist2([l, a, b], *p);
+        if d < bd {
+            bd = d;
+            best = *p;
+        }
+    }
+    a += (best[1] - a) * 0.14;
+    b += (best[2] - b) * 0.14;
+    let n1 = value_noise(pos[0] / scale, pos[1] / scale, 149) - 0.5;
+    let n2 = value_noise(pos[0] / scale, pos[1] / scale, 251) - 0.5;
+    let ang = (n1 * 0.28 + rng.normal() * 0.04) * jitter;
+    let cr = 1.0 + (n2 * 0.28 + rng.normal() * 0.06) * jitter;
+    let (s, co) = ang.sin_cos();
+    let (a2, b2) = ((a * co - b * s) * cr, (a * s + b * co) * cr);
+    l += rng.normal() * 0.018 * jitter;
+    [l.clamp(0.06, 0.99), a2, b2]
+}
+
+/// Trace hand-drawn contour lines along strong `fine_edge` ridges (used by
+/// Ink & Wash fountain pen, Graphite Pencil outlines, and Charcoal contours).
+fn trace_contour_lines(
+    an: &Analysis,
+    fine_edge: &Plane,
+    short: f32,
+    width: f32,
+    colour: Lab,
+    load: f32,
+    thick: f32,
+    max_lines: usize,
+    edge_thr: f32,
+    rng: &mut Rng,
+) -> Vec<Stroke> {
+    let (w, h) = (an.w, an.h);
+    let step = (width * 1.4).max(1.5);
+    let cell = (short * 0.007).max(3.0) as usize;
+    let (cw, ch) = (w.div_ceil(cell), h.div_ceil(cell));
+    let mut used = vec![false; cw * ch];
+
+    // Collect strong edge ridge seeds, prioritising focal area
+    let mut seeds: Vec<(usize, usize, f32)> = Vec::new();
+    let stride = (short * 0.0045).max(2.0) as usize;
+    for y in (stride..h.saturating_sub(stride)).step_by(stride) {
+        for x in (stride..w.saturating_sub(stride)).step_by(stride) {
+            let e = fine_edge.at(x, y);
+            let f = an.focus.at(x, y);
+            let need = edge_thr * (1.25 - 0.55 * f);
+            if e < need {
+                continue;
+            }
+            // Local maximum across the edge normal so contours stay thin (1 line, not doubled)
+            let t = an.tan_fine.at(x, y);
+            let (nx, ny) = (-t[1], t[0]);
+            let e1 = fine_edge.sample(x as f32 + 0.5 + nx * 1.6, y as f32 + 0.5 + ny * 1.6);
+            let e2 = fine_edge.sample(x as f32 + 0.5 - nx * 1.6, y as f32 + 0.5 - ny * 1.6);
+            if e + 0.003 < e1.max(e2) {
+                continue;
+            }
+            seeds.push((x, y, e * (0.65 + 0.7 * f)));
+        }
+    }
+    seeds.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal));
+
+    let mut out = Vec::new();
+    let max_len = short * 0.14;
+    for (sx, sy, _) in seeds {
+        if out.len() >= max_lines {
+            break;
+        }
+        if used[(sy / cell).min(ch - 1) * cw + (sx / cell).min(cw - 1)] {
+            continue;
+        }
+        let start = [sx as f32 + 0.5, sy as f32 + 0.5];
+        let d0 = an.tan_fine.at(sx, sy);
+        if d0[0] * d0[0] + d0[1] * d0[1] < 0.1 {
+            continue;
+        }
+        let trace_dir = |init_d: [f32; 2], rng: &mut Rng| -> Vec<[f32; 2]> {
+            let mut pts = Vec::new();
+            let mut p = start;
+            let mut d = init_d;
+            let mut dist = 0.0f32;
+            while dist < max_len * 0.5 {
+                let mut nd = an.tan_fine.at((p[0].max(0.0) as usize).min(w - 1), (p[1].max(0.0) as usize).min(h - 1));
+                let nlen = (nd[0] * nd[0] + nd[1] * nd[1]).sqrt();
+                if nlen < 0.2 {
+                    break;
+                }
+                nd = [nd[0] / nlen, nd[1] / nlen];
+                if nd[0] * d[0] + nd[1] * d[1] < 0.0 {
+                    nd = [-nd[0], -nd[1]];
+                }
+                // Slight hand-drawn pen wobble
+                let j = rng.normal() * 0.07;
+                let (sn, cs) = j.sin_cos();
+                nd = [nd[0] * cs - nd[1] * sn, nd[0] * sn + nd[1] * cs];
+                let q = [p[0] + nd[0] * step, p[1] + nd[1] * step];
+                if q[0] < 1.0 || q[1] < 1.0 || q[0] >= w as f32 - 1.0 || q[1] >= h as f32 - 1.0 {
+                    break;
+                }
+                let eq = fine_edge.sample(q[0], q[1]);
+                if eq < edge_thr * 0.55 {
+                    break;
+                }
+                if used[(q[1] as usize / cell).min(ch - 1) * cw + (q[0] as usize / cell).min(cw - 1)] && dist > step * 3.0 {
+                    break;
+                }
+                pts.push(q);
+                p = q;
+                d = nd;
+                dist += step;
+            }
+            pts
+        };
+        let back = trace_dir([-d0[0], -d0[1]], rng);
+        let fwd = trace_dir(d0, rng);
+        let mut pts: Vec<[f32; 2]> = back.into_iter().rev().collect();
+        pts.push(start);
+        pts.extend(fwd);
+        if pts.len() < 4 {
+            continue;
+        }
+        for q in &pts {
+            let cx = (q[0].max(0.0) as usize / cell).min(cw - 1);
+            let cy = (q[1].max(0.0) as usize / cell).min(ch - 1);
+            used[cy * cw + cx] = true;
+        }
+        let wj = width * rng.range(0.75, 1.25);
+        out.push(Stroke {
+            pts,
+            width: wj,
+            colour,
+            layer: 6,
+            load: load * rng.range(0.82, 1.0),
+            thick,
+            wet: 0.0,
+            seed: rng.next_u64() as u32,
+            base: colour,
+            guide: 3,
+            clip: 0.0,
+            texture: 0.8,
+            mass: u32::MAX,
+            mass_strict: false,
+            drag: 0.0,
+        });
+    }
+    out
+}
+
+/// Dedicated planner for Graphite Pencil: directional hatching, cross-hatching in
+/// shadows, untouched white highlights, and crisp graphite contour lines.
+fn plan_pencil(
+    an: &Analysis,
+    params: &Params,
+    fine_edge: &Plane,
+    edge: Plane,
+    under: Grid3,
+    refs: [&Grid3; 4],
+) -> Plan {
+    let (w, h) = (an.w, an.h);
+    let short = (w.min(h) as f32).max(0.75 * ((w * h) as f32).sqrt());
+    let mut rng = Rng::new(params.seed ^ 0x9E4C);
+    let size = params.size.clamp(0.4, 2.5);
+    let detail = params.detail.clamp(0.0, 1.0);
+    let thick = params.thickness.max(0.0);
+
+    // Warm-neutral silvery graphite tone from Oklab lightness
+    let graphite = |l: f32| -> Lab { [l.clamp(0.10, 0.94), 0.0, 0.004] };
+    // Convert luminance underpaint for renderer
+    let under_mono = under.map(|c| graphite((0.12 + c[0] * 0.88).clamp(0.12, 0.98)));
+    let mut strokes = Vec::new();
+
+    // 4 hatching passes:
+    // Pass 1: broad soft 2B tonal shading along form (everything < 0.84)
+    // Pass 2: crisp HB/2B parallel hatching along form (< 0.72)
+    // Pass 3: cross-hatching rotated +58 deg in mid-shadows (< 0.50)
+    // Pass 4: dense 6B cross-hatching rotated -48 deg in deep darks (< 0.28)
+    struct HatchPass {
+        layer: u8,
+        width: f32,
+        spacing: f32,
+        len: (f32, f32),
+        max_l: f32,
+        rot: f32,
+        load: f32,
+    }
+    let passes = [
+        HatchPass { layer: 1, width: 0.026, spacing: 1.05, len: (5.0, 11.0), max_l: 0.84, rot: 0.62, load: 0.42 },
+        HatchPass { layer: 2, width: 0.011, spacing: 1.45, len: (6.0, 14.0), max_l: 0.72, rot: 0.62, load: 0.52 },
+        HatchPass { layer: 3, width: 0.008, spacing: 1.55, len: (5.0, 12.0), max_l: 0.48, rot: -0.58, load: 0.58 },
+        HatchPass { layer: 4, width: 0.006, spacing: 1.65, len: (4.0, 9.0), max_l: 0.26, rot: 0.15, load: 0.68 },
+    ];
+
+    for hp in &passes {
+        let bw = (hp.width * short * size).max(1.2);
+        let sp = bw * hp.spacing * (1.28 - 0.48 * detail);
+        let mut anchors = Vec::new();
+        let mut y = 0.0f32;
+        while y < h as f32 {
+            let mut x = 0.0f32;
+            while x < w as f32 {
+                anchors.push([
+                    (x + rng.range(-0.45, 0.45) * sp).clamp(0.0, w as f32 - 1.0),
+                    (y + rng.range(-0.45, 0.45) * sp).clamp(0.0, h as f32 - 1.0),
+                ]);
+                x += sp;
+            }
+            y += sp;
+        }
+        rng.shuffle(&mut anchors);
+        let refg = refs[(hp.layer as usize - 1).min(3)];
+        let (rs, rc) = hp.rot.sin_cos();
+
+        for a in anchors {
+            let f = an.focus.sample(a[0], a[1]);
+            // Keep background looser and sketchier
+            if hp.layer >= 3 && f < 0.25 && rng.f() < 0.45 {
+                continue;
+            }
+            let l = sample_lab(refg, a[0], a[1])[0];
+            if l > hp.max_l {
+                continue;
+            }
+            // Consistent diagonal artist hand hatching in backgrounds, blending to form near focus
+            let d_form = dir_at(an, hp.layer, a[0], a[1]);
+            let d_hand = [rc, rs];
+            let d_mix = if f > 0.55 && hp.layer <= 2 {
+                let b = (f - 0.55) / 0.45;
+                let mx = d_hand[0] * (1.0 - b * 0.65) + d_form[0] * (b * 0.65);
+                let my = d_hand[1] * (1.0 - b * 0.65) + d_form[1] * (b * 0.65);
+                let ml = (mx * mx + my * my).sqrt().max(1e-4);
+                [mx / ml, my / ml]
+            } else {
+                d_hand
+            };
+            let jit = rng.normal() * 0.06;
+            let (js, jc) = jit.sin_cos();
+            let d = [d_mix[0] * jc - d_mix[1] * js, d_mix[0] * js + d_mix[1] * jc];
+
+            let w_st = bw * rng.range(0.75, 1.25);
+            let half_len = w_st * rng.range(hp.len.0, hp.len.1) * 0.5;
+            let step = (w_st * 1.1).max(1.5);
+            let nsteps = ((half_len / step) as usize).clamp(2, 18);
+            let mut back = Vec::new();
+            let mut fwd = Vec::new();
+            for dir_sign in [-1.0f32, 1.0f32] {
+                let mut p = a;
+                for _ in 0..nsteps {
+                    let q = [p[0] + d[0] * dir_sign * step, p[1] + d[1] * dir_sign * step];
+                    if q[0] < 0.0 || q[1] < 0.0 || q[0] >= w as f32 || q[1] >= h as f32 {
+                        break;
+                    }
+                    let ql = sample_lab(refg, q[0], q[1])[0];
+                    if ql > hp.max_l + 0.06 || (ql - l).abs() > 0.16 + 0.10 * (1.0 - f) {
+                        break;
+                    }
+                    if hp.layer >= 2 && fine_edge.sample(q[0], q[1]) > 0.09 + 0.12 * (1.0 - f) {
+                        break;
+                    }
+                    if dir_sign < 0.0 { back.push(q); } else { fwd.push(q); }
+                    p = q;
+                }
+            }
+            let mut pts: Vec<[f32; 2]> = back.into_iter().rev().collect();
+            pts.push(a);
+            pts.extend(fwd);
+            if pts.len() < 2 {
+                continue;
+            }
+            // Darker source values press harder with softer graphite
+            let darkness = ((hp.max_l - l) / hp.max_l.max(0.1)).clamp(0.08, 1.0);
+            let tone_l = (l * 0.86 + 0.08).clamp(0.10, 0.88);
+            let load = (hp.load * (0.45 + 0.75 * darkness) * (0.75 + 0.35 * thick.min(1.6))).clamp(0.08, 0.90);
+            strokes.push(Stroke {
+                pts,
+                width: w_st,
+                colour: graphite(tone_l),
+                layer: hp.layer,
+                load,
+                thick: thick * (0.5 + 0.6 * darkness),
+                wet: 0.0,
+                seed: rng.next_u64() as u32,
+                base: [l, 0.0, 0.0],
+                guide: (hp.layer as u8 - 1).min(3),
+                clip: 0.06,
+                texture: 1.0,
+                mass: u32::MAX,
+                mass_strict: false,
+                drag: 0.0,
+            });
+        }
+    }
+
+    // Crisp graphite contour lines along strong edges & faces (clean, no topographic doubling)
+    let contour_w = (0.0032 * short * size.min(1.4)).max(1.1);
+    let max_c = (260.0 + 420.0 * detail) as usize;
+    let contours = trace_contour_lines(an, fine_edge, short, contour_w, graphite(0.14), 0.78, thick, max_c, 0.048, &mut rng);
+    strokes.extend(contours);
+
+    // Thin structural dark lines (eyelashes, masts, rigging, branches)
+    let skip = Plane { w, h, data: vec![0.0; w * h] };
+    for ln in crate::lines::find_lines(&an.lab, short, &skip, 90) {
+        if ln.colour[0] > 0.55 {
+            continue;
+        }
+        strokes.push(Stroke {
+            pts: ln.pts,
+            width: (ln.width * 0.7 * size.min(1.2)).max(1.1),
+            colour: graphite((ln.colour[0] * 0.7).clamp(0.10, 0.45)),
+            layer: 6,
+            load: 0.82,
+            thick,
+            wet: 0.0,
+            seed: rng.next_u64() as u32,
+            base: ln.colour,
+            guide: 3,
+            clip: 0.0,
+            texture: 1.0,
+            mass: u32::MAX,
+            mass_strict: false,
+            drag: 0.0,
+        });
+    }
+
+    Plan { strokes, guides: vec![refs[0].clone(), refs[1].clone(), refs[2].clone(), refs[3].clone()], edge, under: under_mono }
+}
+
+/// Dedicated planner for Charcoal & White Chalk on warm mid-tone tan laid paper:
+/// raw tan paper acts as the midtone, dark vine charcoal builds shadows, and
+/// opaque warm-white chalk lifts highlights.
+fn plan_charcoal(
+    an: &Analysis,
+    params: &Params,
+    fine_edge: &Plane,
+    edge: Plane,
+    under: Grid3,
+    refs: [&Grid3; 4],
+) -> Plan {
+    let (w, h) = (an.w, an.h);
+    let short = (w.min(h) as f32).max(0.75 * ((w * h) as f32).sqrt());
+    let mut rng = Rng::new(params.seed ^ 0xC4A7);
+    let size = params.size.clamp(0.4, 2.5);
+    let detail = params.detail.clamp(0.0, 1.0);
+    let thick = params.thickness.max(0.0);
+
+    let paper = charcoal_ground();
+    let charcoal_col = |l: f32| -> Lab { [l.clamp(0.06, 0.52), 0.002, 0.006] };
+    let chalk_col = |l: f32| -> Lab { [l.clamp(0.78, 0.98), 0.002, 0.014] };
+
+    // Very subtle tonal map for the paper under-rub
+    let under_ch = under.map(|c| {
+        if c[0] < 0.48 {
+            charcoal_col(c[0] * 0.9 + 0.06)
+        } else if c[0] > 0.74 {
+            chalk_col(c[0] * 0.85 + 0.14)
+        } else {
+            paper
+        }
+    });
+
+    let mut strokes = Vec::new();
+    // 4 passes: broad smudged side-of-stick shadows (L1-L2), crisp shadow & highlight chalk (L3-L4)
+    let specs = [
+        (1u8, 0.068f32, 0.65f32, (2.5f32, 6.0f32), 0.50f32),
+        (2u8, 0.036, 0.78, (2.5, 5.5), 0.62),
+        (3u8, 0.017, 0.85, (2.5, 5.0), 0.72),
+        (4u8, 0.0085, 0.92, (2.0, 4.5), 0.80),
+    ];
+
+    for &(layer, w_frac, spacing_k, len_r, base_load) in &specs {
+        let bw = (w_frac * short * size).max(1.5);
+        let sp = bw * spacing_k * (1.25 - 0.45 * detail);
+        let mut anchors = Vec::new();
+        let mut y = 0.0f32;
+        while y < h as f32 {
+            let mut x = 0.0f32;
+            while x < w as f32 {
+                anchors.push([
+                    (x + rng.range(-0.45, 0.45) * sp).clamp(0.0, w as f32 - 1.0),
+                    (y + rng.range(-0.45, 0.45) * sp).clamp(0.0, h as f32 - 1.0),
+                ]);
+                x += sp;
+            }
+            y += sp;
+        }
+        rng.shuffle(&mut anchors);
+        let refg = refs[(layer as usize - 1).min(3)];
+
+        for a in anchors {
+            let f = an.focus.sample(a[0], a[1]);
+            if layer >= 3 && f < 0.30 - 0.15 * detail {
+                continue;
+            }
+            let l = sample_lab(refg, a[0], a[1])[0];
+            // Midtones stay untouched warm tan paper!
+            let is_shadow = l < 0.56;
+            let is_light = l > 0.71;
+            if !is_shadow && !is_light {
+                continue;
+            }
+            // Highlights land mainly in L2-L4 so white chalk stays crisp on top
+            if is_light && layer == 1 && l < 0.82 {
+                continue;
+            }
+            let d = dir_at(an, layer, a[0], a[1]);
+            let jit = rng.normal() * 0.14;
+            let (js, jc) = jit.sin_cos();
+            let d = [d[0] * jc - d[1] * js, d[0] * js + d[1] * jc];
+
+            let w_st = bw * rng.range(0.7, 1.35);
+            let half_len = w_st * rng.range(len_r.0, len_r.1) * 0.5;
+            let step = (w_st * 0.45).max(1.5);
+            let nsteps = ((half_len / step) as usize).clamp(2, 14);
+            let mut back = Vec::new();
+            let mut fwd = Vec::new();
+            for dir_sign in [-1.0f32, 1.0f32] {
+                let mut p = a;
+                for _ in 0..nsteps {
+                    let q = [p[0] + d[0] * dir_sign * step, p[1] + d[1] * dir_sign * step];
+                    if q[0] < 0.0 || q[1] < 0.0 || q[0] >= w as f32 || q[1] >= h as f32 {
+                        break;
+                    }
+                    let ql = sample_lab(refg, q[0], q[1])[0];
+                    if (is_shadow && ql > 0.62) || (is_light && ql < 0.66) || (ql - l).abs() > 0.16 {
+                        break;
+                    }
+                    if layer >= 2 && fine_edge.sample(q[0], q[1]) > 0.09 + 0.14 * (1.0 - f) {
+                        break;
+                    }
+                    if dir_sign < 0.0 { back.push(q); } else { fwd.push(q); }
+                    p = q;
+                }
+            }
+            let mut pts: Vec<[f32; 2]> = back.into_iter().rev().collect();
+            pts.push(a);
+            pts.extend(fwd);
+            if pts.len() < 2 {
+                continue;
+            }
+            let (colour, strength) = if is_shadow {
+                let s = ((0.58 - l) / 0.52).clamp(0.15, 1.0);
+                (charcoal_col((l * 0.85 + 0.04).clamp(0.06, 0.46)), s)
+            } else {
+                let s = ((l - 0.69) / 0.28).clamp(0.18, 1.0);
+                (chalk_col((0.76 + s * 0.22).clamp(0.78, 0.98)), s)
+            };
+            let load = (base_load * (0.45 + 0.65 * strength)).clamp(0.12, 0.92);
+            strokes.push(Stroke {
+                pts,
+                width: w_st,
+                colour,
+                layer,
+                load,
+                thick: thick * (0.55 + 0.6 * strength),
+                wet: if is_light { 1.0 } else { 0.0 }, // wet flag marks white chalk vs dark charcoal
+                seed: rng.next_u64() as u32,
+                base: [l, 0.0, 0.0],
+                guide: (layer as u8 - 1).min(3),
+                clip: 0.06,
+                texture: 1.0,
+                mass: u32::MAX,
+                mass_strict: false,
+                drag: 0.0,
+            });
+        }
+    }
+
+    // Bold dark charcoal contours along strong edges
+    let cw = (0.0040 * short * size.min(1.4)).max(1.3);
+    let max_c = (220.0 + 360.0 * detail) as usize;
+    let contours = trace_contour_lines(an, fine_edge, short, cw, charcoal_col(0.08), 0.85, thick, max_c, 0.050, &mut rng);
+    strokes.extend(contours);
+
+    Plan { strokes, guides: vec![refs[0].clone(), refs[1].clone(), refs[2].clone(), refs[3].clone()], edge, under: under_ch }
+}
+
 fn sample_lab(g: &Grid3, x: f32, y: f32) -> Lab {
     g.sample(x, y)
 }
@@ -421,24 +992,41 @@ pub fn plan(an: &Analysis, params: &Params) -> Plan {
     let detail = params.detail.clamp(0.0, 1.0);
     let thick = params.thickness.max(0.0);
 
-    let is_wc = params.medium == Medium::Watercolour;
+    let medium = params.medium;
+    let is_wc = medium.is_wash();
+    let is_ink = medium == Medium::InkWash;
+    let is_pastel = medium == Medium::Pastel;
+    let is_knife = medium == Medium::Knife;
 
-    let specs = if is_wc {
-        [
+    let specs = match medium {
+        Medium::Watercolour | Medium::InkWash => [
             LayerSpec { width: 0.115, spacing: 0.60, len: (4.0, 9.5), max_turn: 0.18, stop: 0.19, load: 0.52, thick: 0.55, wet: 0.42 },
             LayerSpec { width: 0.060, spacing: 0.88, len: (3.5, 8.0), max_turn: 0.22, stop: 0.14, load: 0.58, thick: 0.75, wet: 0.30 },
             LayerSpec { width: 0.028, spacing: 0.90, len: (3.0, 6.5), max_turn: 0.26, stop: 0.11, load: 0.64, thick: 0.85, wet: 0.20 },
             LayerSpec { width: 0.013, spacing: 0.94, len: (2.5, 5.0), max_turn: 0.32, stop: 0.08, load: 0.72, thick: 0.75, wet: 0.12 },
             LayerSpec { width: 0.006, spacing: 0.94, len: (2.0, 4.0), max_turn: 0.36, stop: 0.055, load: 0.82, thick: 0.55, wet: 0.05 },
-        ]
-    } else {
-        [
+        ],
+        Medium::Pastel => [
+            LayerSpec { width: 0.095, spacing: 0.62, len: (2.6, 6.2), max_turn: 0.16, stop: 0.17, load: 0.76, thick: 0.65, wet: 0.05 },
+            LayerSpec { width: 0.052, spacing: 0.86, len: (2.4, 5.5), max_turn: 0.20, stop: 0.13, load: 0.84, thick: 0.85, wet: 0.04 },
+            LayerSpec { width: 0.026, spacing: 0.88, len: (2.2, 4.8), max_turn: 0.25, stop: 0.10, load: 0.88, thick: 0.95, wet: 0.03 },
+            LayerSpec { width: 0.012, spacing: 0.92, len: (2.0, 4.0), max_turn: 0.30, stop: 0.075, load: 0.92, thick: 0.80, wet: 0.02 },
+            LayerSpec { width: 0.006, spacing: 0.94, len: (1.8, 3.4), max_turn: 0.34, stop: 0.055, load: 0.95, thick: 0.60, wet: 0.02 },
+        ],
+        Medium::Knife => [
+            LayerSpec { width: 0.125, spacing: 0.58, len: (2.0, 4.8), max_turn: 0.045, stop: 0.18, load: 0.98, thick: 0.90, wet: 0.16 },
+            LayerSpec { width: 0.070, spacing: 0.82, len: (1.9, 4.2), max_turn: 0.055, stop: 0.14, load: 0.99, thick: 1.45, wet: 0.12 },
+            LayerSpec { width: 0.036, spacing: 0.86, len: (1.8, 3.8), max_turn: 0.07, stop: 0.11, load: 0.99, thick: 1.50, wet: 0.10 },
+            LayerSpec { width: 0.018, spacing: 0.92, len: (1.6, 3.2), max_turn: 0.09, stop: 0.08, load: 1.0, thick: 1.15, wet: 0.07 },
+            LayerSpec { width: 0.008, spacing: 0.96, len: (1.5, 2.8), max_turn: 0.12, stop: 0.06, load: 1.0, thick: 0.75, wet: 0.05 },
+        ],
+        _ => [
             LayerSpec { width: 0.09, spacing: 0.55, len: (4.0, 9.0), max_turn: 0.14, stop: 0.17, load: 0.95, thick: 0.45, wet: 0.12 },
             LayerSpec { width: 0.05, spacing: 0.85, len: (3.5, 8.0), max_turn: 0.18, stop: 0.13, load: 0.97, thick: 0.95, wet: 0.09 },
             LayerSpec { width: 0.025, spacing: 0.85, len: (3.0, 6.5), max_turn: 0.24, stop: 0.10, load: 0.97, thick: 0.95, wet: 0.08 },
             LayerSpec { width: 0.012, spacing: 0.9, len: (2.5, 5.0), max_turn: 0.3, stop: 0.07, load: 1.0, thick: 0.7, wet: 0.06 },
             LayerSpec { width: 0.0055, spacing: 0.9, len: (2.0, 4.0), max_turn: 0.35, stop: 0.05, load: 1.0, thick: 0.45, wet: 0.04 },
-        ]
+        ],
     };
 
     // references per layer: block-in masses, then progressively truer detail
@@ -563,11 +1151,21 @@ pub fn plan(an: &Analysis, params: &Params) -> Plan {
     let flat = blur3(lab, (short * 0.006).max(3.0));
     let ref4 = mix(&flat, &ref4s, &|i| (near_edge.data[i] * 2.0).min(1.0));
     let ref3 = mix(&ref3, &flat, &|i| 0.6 * (1.0 - (near_edge.data[i] * 2.0).min(1.0)));
+
+    // Dedicated monochrome / chiaroscuro dry-media planners
+    if medium == Medium::Pencil {
+        return plan_pencil(an, params, &fine_edge, edge, under, [&ref1, &ref2, &ref3, &ref4]);
+    }
+    if medium == Medium::Charcoal {
+        return plan_charcoal(an, params, &fine_edge, edge, under, [&ref1, &ref2, &ref3, &ref4]);
+    }
+
     let refs = [&ref1, &ref2, &ref3, &ref4, &ref4];
 
     let pscale = (512.0 / short).min(1.0);
     let (pw, ph) = (((w as f32) * pscale).ceil() as usize, ((h as f32) * pscale).ceil() as usize);
-    let init_ground = if is_wc { paper_ground() } else { an.ground };
+    let init_ground = ground_for(medium, an.ground);
+    let init_under = underpaint_for(medium);
     let mut proxy = Grid3::filled(pw.max(1), ph.max(1), init_ground);
     if is_wc {
         let paper_lin = oklab_to_linear(init_ground);
@@ -576,7 +1174,7 @@ pub fn plan(an: &Analysis, params: &Params) -> Plan {
                 let m = under.sample((x as f32 + 0.5) / pscale, (y as f32 + 0.5) / pscale);
                 let ml = (0.14 + m[0] * 0.84).clamp(0.12, 0.98);
                 let reserve = 1.0 - smoothstep(0.88, 0.96, ml);
-                let a = UNDERPAINT_WC * reserve;
+                let a = init_under * reserve;
                 if a > 0.005 {
                     let mixed = glaze_linear(paper_lin, oklab_to_linear([ml, m[1], m[2]]), a, 0.0);
                     proxy.set(x, y, linear_to_oklab(mixed));
@@ -588,7 +1186,7 @@ pub fn plan(an: &Analysis, params: &Params) -> Plan {
             for x in 0..proxy.w {
                 let m = under.sample((x as f32 + 0.5) / pscale, (y as f32 + 0.5) / pscale);
                 let g = proxy.at(x, y);
-                proxy.set(x, y, lerp3(g, m, UNDERPAINT));
+                proxy.set(x, y, lerp3(g, m, init_under));
             }
         }
     }
@@ -634,8 +1232,9 @@ pub fn plan(an: &Analysis, params: &Params) -> Plan {
             let mut override_only = false;
             match layer {
                 1 => {
-                    if pass == 0 && rng.f() < 0.025 {
-                        continue; // leave a little ground showing
+                    let skip_p = if is_pastel { 0.07 } else if is_ink { 0.04 } else { 0.025 };
+                    if pass == 0 && rng.f() < skip_p {
+                        continue; // leave a little ground/paper showing
                     }
                 }
                 2 => {}
@@ -645,6 +1244,9 @@ pub fn plan(an: &Analysis, params: &Params) -> Plan {
                     }
                 }
                 4 => {
+                    if is_ink && f < 0.45 {
+                        continue; // Ink & Wash keeps washes looser so pen lines shine
+                    }
                     if f < 0.62 - 0.22 * detail {
                         if f < 0.2 {
                             continue;
@@ -653,7 +1255,12 @@ pub fn plan(an: &Analysis, params: &Params) -> Plan {
                     }
                 }
                 _ => {
-                    if f < 0.93 - 0.1 * detail || n_fine >= 1500 + (2000.0 * detail) as usize {
+                    // Ink & Wash uses crisp pen contours instead of L5 wash dots
+                    if is_ink {
+                        continue;
+                    }
+                    let fine_cap = if is_knife { 600 + (800.0 * detail) as usize } else { 1500 + (2000.0 * detail) as usize };
+                    if f < 0.93 - 0.1 * detail || n_fine >= fine_cap {
                         continue;
                     }
                 }
@@ -747,11 +1354,13 @@ pub fn plan(an: &Analysis, params: &Params) -> Plan {
             if is_wc && layer <= 4 && base[0] > 0.93 {
                 continue;
             }
-            let pull_jit = if layer == 5 { 0.0 } else if layer == 1 { 0.7 } else { 1.0 };
+            let pull_jit = if layer == 5 { 0.0 } else if layer == 1 { 0.7 } else { 1.0 } * if is_knife { 1.45 } else { 1.0 };
             let mut colour = if layer == 5 {
                 if is_wc { [(0.14 + base[0] * 0.84).clamp(0.12, 0.98), base[1], base[2]] } else { base }
             } else if is_wc {
                 treat_watercolour(base, &an.palette, &mut rng, pull_jit, a, short * 0.06)
+            } else if is_pastel {
+                treat_pastel(base, &an.palette, &mut rng, pull_jit, a, short * 0.06)
             } else {
                 treat(base, &an.palette, &mut rng, pull_jit, a, short * 0.06)
             };
@@ -898,5 +1507,50 @@ pub fn plan(an: &Analysis, params: &Params) -> Plan {
         let load = if is_wc { 0.85 } else { 1.0 };
         strokes.push(Stroke { pts, width: aw * rng.range(0.7, 1.0), colour, layer: 6, load, thick: th, wet: 0.04, seed: rng.next_u64() as u32, base, guide: 3, clip: 0.0, texture: 1.0, mass: u32::MAX, mass_strict: false, drag: 0.0 });
     }
+            // Ink & Wash: crisp fountain-pen lines & contours drawn over the loose washes!
+    if is_ink {
+        let ink_col = linear_to_oklab([0.028, 0.024, 0.028]);
+        let pen_w = (0.0030 * short * size.min(1.4)).max(1.1);
+        let max_c = (550.0 + 750.0 * detail) as usize;
+        let contours = trace_contour_lines(an, &fine_edge, short, pen_w, ink_col, 0.92, thick, max_c, 0.028, &mut rng);
+        strokes.extend(contours);
+        // Fine ink cross-hatching in deep shadow pockets near the focus
+        let h_sp = (0.011 * short * size).max(4.0);
+        let mut hy = 0.0f32;
+        while hy < h as f32 {
+            let mut hx = 0.0f32;
+            while hx < w as f32 {
+                let px = (hx + rng.range(-0.4, 0.4) * h_sp).clamp(0.0, w as f32 - 1.0);
+                let py = (hy + rng.range(-0.4, 0.4) * h_sp).clamp(0.0, h as f32 - 1.0);
+                let f = an.focus.sample(px, py);
+                let l = ref3.sample(px, py)[0];
+                if l < 0.25 && f > 0.25 && rng.f() < 0.65 {
+                    let d = dir_at(an, 3, px, py);
+                    let hl = pen_w * rng.range(4.0, 9.0);
+                    let pts = vec![[px - d[0] * hl, py - d[1] * hl], [px, py], [px + d[0] * hl, py + d[1] * hl]];
+                    strokes.push(Stroke {
+                        pts,
+                        width: pen_w * 0.85,
+                        colour: ink_col,
+                        layer: 6,
+                        load: 0.68,
+                        thick,
+                        wet: 0.0,
+                        seed: rng.next_u64() as u32,
+                        base: ink_col,
+                        guide: 3,
+                        clip: 0.0,
+                        texture: 0.5,
+                        mass: u32::MAX,
+                        mass_strict: false,
+                        drag: 0.0,
+                    });
+                }
+                hx += h_sp;
+            }
+            hy += h_sp;
+        }
+    }
+
     Plan { strokes, guides: vec![ref1, ref2, ref3, ref4], edge, under }
 }

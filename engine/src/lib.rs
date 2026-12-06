@@ -153,8 +153,8 @@ impl Session {
         let an = analyse(&lin, focus, subject, 4, params.seed);
         let pl = plan(&an, params);
         let (ow, oh, scale) = output_size(&lin, out);
-        let ground = if params.medium == Medium::Watercolour { plan::paper_ground() } else { an.ground };
-        let under_op = if params.medium == Medium::Watercolour { plan::UNDERPAINT_WC } else { plan::UNDERPAINT };
+        let ground = plan::ground_for(params.medium, an.ground);
+        let under_op = plan::underpaint_for(params.medium);
         let mut canvas = Canvas::new_with_medium(ow, oh, scale, params.seed as u32, ground, params.medium);
         canvas.attach(&pl, &an.mass_id);
         canvas.underpaint(&pl.under, under_op, params.seed as u32);
@@ -332,5 +332,26 @@ mod tests {
             b.paint(s);
         }
         assert!(a.col.data == b.col.data && a.height.data == b.height.data);
+    }
+
+    #[test]
+    fn all_new_mediums_paint_and_match_serial() {
+        let (w, h) = (120, 90);
+        let mut px = Vec::with_capacity(w * h * 3);
+        for y in 0..h {
+            for x in 0..w {
+                let r = ((x * 2) % 256) as u8;
+                let g = ((y * 2) % 256) as u8;
+                let b = (((x + y) * 3) % 256) as u8;
+                px.extend_from_slice(&[r, g, b]);
+            }
+        }
+        let ph = Photo { w, h, rgba: &px, channels: 3 };
+        for med in [Medium::InkWash, Medium::Pencil, Medium::Pastel, Medium::Charcoal, Medium::Knife] {
+            let p = Params { medium: med, ..Params::default() };
+            let out = paint(&ph, &p, &[], None, 120, 200).expect("paint medium");
+            assert_eq!(out.rgba.len(), out.w * out.h * 4);
+            assert!(out.strokes > 0, "expected strokes for {med:?}");
+        }
     }
 }

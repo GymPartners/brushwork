@@ -72,7 +72,7 @@ pub unsafe extern "C" fn bw_start(
         None
     };
     let focus: Vec<FocusPoint> = if fx >= 0.0 && fy >= 0.0 { vec![FocusPoint { x: fx.min(1.0), y: fy.min(1.0), r: 0.25 }] } else { vec![] };
-    let medium = if medium == 1 { Medium::Watercolour } else { Medium::Oil };
+    let medium = Medium::from_id(medium);
     let params = Params { size: size.clamp(0.3, 3.0), detail: detail.clamp(0.0, 1.0), thickness: thickness.clamp(0.0, 3.0), seed: seed as u64, medium };
     let photo = Photo { w, h, rgba, channels: 4 };
     match Session::new(&photo, &params, &focus, subject.as_ref(), work.clamp(256, 2048), out.clamp(256, 4096)) {

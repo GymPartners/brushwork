@@ -170,6 +170,48 @@ pub fn paper_grain(w: usize, h: usize, seed: u32) -> Plane {
     p
 }
 
+/// Fine toothy cartridge sketch paper grain for graphite pencil (0 = valley, 1 = peak).
+pub fn sketch_paper_grain(w: usize, h: usize, seed: u32) -> Plane {
+    let mut p = Plane::new(w, h);
+    let short = w.min(h) as f32;
+    let f_fine = 1.0 / (short / 520.0).max(1.5);
+    let f_mid = 1.0 / (short / 220.0).max(3.0);
+    let laid = std::f32::consts::TAU / (short / 260.0).max(2.8);
+    rows_mut(&mut p.data, w, |y, row| {
+        for (x, dst) in row.iter_mut().enumerate() {
+            let (fx, fy) = (x as f32, y as f32);
+            let n1 = value_noise(fx * f_fine, fy * f_fine, seed + 5);
+            let n2 = value_noise(fx * f_mid, fy * f_mid, seed + 19);
+            let rib = 0.5 + 0.5 * (fy * laid + value_noise(fx * 0.02, fy * 0.02, seed + 31) * 1.4).sin();
+            *dst = (0.50 * n1 + 0.30 * n2 + 0.20 * rib).clamp(0.0, 1.0);
+        }
+    });
+    p
+}
+
+/// Coarse velvety laid/honeycomb pastel paper tooth (Canson Mi-Teintes style).
+pub fn pastel_paper_grain(w: usize, h: usize, seed: u32) -> Plane {
+    let mut p = Plane::new(w, h);
+    let short = w.min(h) as f32;
+    let per = (short / 240.0).max(3.2);
+    let k = std::f32::consts::TAU / per;
+    let f_tooth = 1.0 / (short / 440.0).max(1.7);
+    rows_mut(&mut p.data, w, |y, row| {
+        for (x, dst) in row.iter_mut().enumerate() {
+            let (fx, fy) = (x as f32, y as f32);
+            let jx = (value_noise(fx * 0.03, fy * 0.03, seed + 7) - 0.5) * 1.8;
+            let jy = (value_noise(fx * 0.03, fy * 0.03, seed + 17) - 0.5) * 1.8;
+            // Subtle laid ribs + organic honeycomb dimples
+            let rib_y = 0.5 + 0.5 * ((fy + jy) * k).sin();
+            let rib_x = 0.5 + 0.5 * ((fx + jx) * k * 0.65).sin();
+            let tooth = value_noise((fx + jx) * f_tooth, (fy + jy) * f_tooth, seed + 37);
+            let coarse = value_noise(fx * f_tooth * 0.35, fy * f_tooth * 0.35, seed + 53);
+            *dst = (0.34 * rib_y + 0.16 * rib_x + 0.32 * tooth + 0.18 * coarse).clamp(0.0, 1.0);
+        }
+    });
+    p
+}
+
 impl Canvas {
     pub fn new(w: usize, h: usize, scale: f32, seed: u32, ground: Lab) -> Self {
         Self::new_with_medium(w, h, scale, seed, ground, Medium::Oil)
@@ -178,18 +220,24 @@ impl Canvas {
     pub fn new_with_medium(w: usize, h: usize, scale: f32, seed: u32, ground: Lab, medium: Medium) -> Self {
         let g = oklab_to_linear(ground);
         let weave = match medium {
-            Medium::Oil => weave(w, h, (w.min(h) as f32 / 330.0).max(3.2), seed),
-            Medium::Watercolour => paper_grain(w, h, seed),
+            Medium::Oil | Medium::Knife => weave(w, h, (w.min(h) as f32 / 330.0).max(3.2), seed),
+            Medium::Watercolour | Medium::InkWash => paper_grain(w, h, seed),
+            Medium::Pencil => sketch_paper_grain(w, h, seed),
+            Medium::Pastel | Medium::Charcoal => pastel_paper_grain(w, h, seed),
         };
         let mut col = Grid3::filled(w, h, g);
-        let var = if medium == Medium::Watercolour { 0.03 } else { 0.12 };
+        let var = match medium {
+            Medium::Watercolour | Medium::InkWash | Medium::Pencil => 0.025,
+            Medium::Pastel | Medium::Charcoal => 0.06,
+            Medium::Oil | Medium::Knife => 0.12,
+        };
         rows_mut(&mut col.data, w, |y, row| {
             for (x, c) in row.iter_mut().enumerate() {
                 let n = value_noise(x as f32 * 0.01, y as f32 * 0.01, seed + 11) - 0.5;
-                let grain_tint = if medium == Medium::Watercolour {
-                    (weave.data[y * w + x] - 0.5) * 0.025
-                } else {
-                    0.0
+                let grain_tint = match medium {
+                    Medium::Watercolour | Medium::InkWash | Medium::Pencil => (weave.data[y * w + x] - 0.5) * 0.025,
+                    Medium::Pastel | Medium::Charcoal => (weave.data[y * w + x] - 0.5) * 0.07,
+                    Medium::Oil | Medium::Knife => 0.0,
                 };
                 *c = [
                     (c[0] * (1.0 + n * var + grain_tint)).clamp(0.0, 1.0),
@@ -211,8 +259,12 @@ impl Canvas {
     /// Thin scrubbed-in underpainting of the value masses (block-in wash).
     /// `masses` is the working-size mass reference (Oklab).
     pub fn underpaint(&mut self, masses: &Grid3, opacity: f32, seed: u32) {
-        if self.medium == Medium::Watercolour {
+        if self.medium.is_wash() {
             self.underpaint_watercolour(masses, opacity, seed);
+            return;
+        }
+        if self.medium.is_dry() {
+            self.underpaint_dry(masses, opacity, seed);
             return;
         }
         let soft = crate::grid::blur3(masses, 2.0);
@@ -224,6 +276,33 @@ impl Canvas {
                 // scrubbed: uneven, a little ground glows through
                 let n = value_noise(x as f32 / (14.0 * sc), y as f32 / (5.0 * sc), seed + 21);
                 let a = opacity * (0.8 + 0.2 * n);
+                *c = lerp3(*c, m, a);
+            }
+        });
+    }
+
+    /// Dusty dry-media tonal rub (Pencil, Pastel, Charcoal) catching raised paper tooth.
+    fn underpaint_dry(&mut self, masses: &Grid3, opacity: f32, seed: u32) {
+        let soft = crate::grid::blur3(masses, 1.6);
+        let sc = self.scale;
+        let w = self.w;
+        let grain = &self.weave.data;
+        let med = self.medium;
+        rows_mut(&mut self.col.data, w, |y, row| {
+            for (x, c) in row.iter_mut().enumerate() {
+                let lab = soft.sample((x as f32 + 0.5) / sc, (y as f32 + 0.5) / sc);
+                if med == Medium::Pencil && lab[0] > 0.80 {
+                    continue; // untouched white paper in highlights
+                }
+                let m = oklab_to_linear(lab);
+                let g = grain[y * w + x];
+                let tooth = if med == Medium::Pencil {
+                    0.52 + 0.48 * smoothstep(0.15, 0.78, g)
+                } else {
+                    smoothstep(0.22, 0.78, g)
+                };
+                let n = value_noise(x as f32 / (16.0 * sc), y as f32 / (12.0 * sc), seed + 23);
+                let a = (opacity * tooth * (0.65 + 0.35 * n)).clamp(0.0, 0.72);
                 *c = lerp3(*c, m, a);
             }
         });
@@ -318,24 +397,28 @@ impl Canvas {
         let rh = Raw { p: hgt.as_mut_ptr(), w: self.w, h: self.h };
         {
             let me = &*self;
-            let is_wc = self.medium == Medium::Watercolour;
+            let med = self.medium;
+            let paint_stroke = |s: &Stroke| unsafe {
+                match med {
+                    Medium::Oil => me.paint_one(s, rc, rh),
+                    Medium::Watercolour => me.paint_one_watercolour(s, rc, rh),
+                    Medium::InkWash => {
+                        if s.layer >= 6 {
+                            me.paint_one_ink_pen(s, rc, rh);
+                        } else {
+                            me.paint_one_watercolour(s, rc, rh);
+                        }
+                    }
+                    Medium::Pencil => me.paint_one_pencil(s, rc, rh),
+                    Medium::Pastel | Medium::Charcoal => me.paint_one_chalk(s, rc, rh),
+                    Medium::Knife => me.paint_one_knife(s, rc, rh),
+                }
+            };
             for wave in &waves {
                 #[cfg(feature = "parallel")]
-                wave.par_iter().for_each(|&i| unsafe {
-                    if is_wc {
-                        me.paint_one_watercolour(&strokes[i], rc, rh);
-                    } else {
-                        me.paint_one(&strokes[i], rc, rh);
-                    }
-                });
+                wave.par_iter().for_each(|&i| paint_stroke(&strokes[i]));
                 #[cfg(not(feature = "parallel"))]
-                wave.iter().for_each(|&i| unsafe {
-                    if is_wc {
-                        me.paint_one_watercolour(&strokes[i], rc, rh);
-                    } else {
-                        me.paint_one(&strokes[i], rc, rh);
-                    }
-                });
+                wave.iter().for_each(|&i| paint_stroke(&strokes[i]));
             }
         }
         self.col.data = col;
@@ -743,11 +826,488 @@ impl Canvas {
         }
     }
 
-    /// Final image: light the paint surface (oil impasto or matte watercolour paper).
-    pub fn finish(&self, relief: f32) -> Grid3 {
-        if self.medium == Medium::Watercolour {
-            return self.finish_watercolour(relief);
+    /// Crisp fountain-pen / fineliner nib stroke for Ink & Wash contours & hatching.
+    unsafe fn paint_one_ink_pen(&self, s: &Stroke, col: Raw<[f32; 3]>, hgt: Raw<f32>) {
+        let sc = self.scale;
+        let pts = simplify(&s.pts.iter().map(|p| [p[0] * sc, p[1] * sc]).collect::<Vec<_>>(), 0.25);
+        let half = (s.width * sc * 0.5).max(0.55);
+        if pts.len() < 2 {
+            return;
         }
+        let mut cum = vec![0.0f32; pts.len()];
+        for i in 1..pts.len() {
+            let (dx, dy) = (pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+            cum[i] = cum[i - 1] + (dx * dx + dy * dy).sqrt();
+        }
+        let total = cum[pts.len() - 1];
+        if total < 0.5 {
+            return;
+        }
+        let ink = oklab_to_linear(s.colour);
+        let reach = half * 1.25 + 1.0;
+        let bx0 = (pts.iter().map(|p| p[0]).fold(f32::MAX, f32::min) - reach).max(0.0) as usize;
+        let by0 = (pts.iter().map(|p| p[1]).fold(f32::MAX, f32::min) - reach).max(0.0) as usize;
+        let bx1 = ((pts.iter().map(|p| p[0]).fold(f32::MIN, f32::max) + reach) as usize).min(self.w - 1);
+        let by1 = ((pts.iter().map(|p| p[1]).fold(f32::MIN, f32::max) + reach) as usize).min(self.h - 1);
+        if bx0 > bx1 || by0 > by1 {
+            return;
+        }
+        let (bw, bh) = (bx1 - bx0 + 1, by1 - by0 + 1);
+        let mut near = vec![(f32::MAX, 0.0f32); bw * bh];
+        for i in 0..pts.len() - 1 {
+            let (ax, ay) = (pts[i][0], pts[i][1]);
+            let (dx, dy) = (pts[i + 1][0] - ax, pts[i + 1][1] - ay);
+            let l2 = dx * dx + dy * dy;
+            if l2 < 1e-6 {
+                continue;
+            }
+            let len = l2.sqrt();
+            let sx0 = ((ax.min(ax + dx) - reach).max(bx0 as f32)) as usize;
+            let sy0 = ((ay.min(ay + dy) - reach).max(by0 as f32)) as usize;
+            let sx1 = ((ax.max(ax + dx) + reach) as usize).min(bx1);
+            let sy1 = ((ay.max(ay + dy) + reach) as usize).min(by1);
+            let r2 = reach * reach;
+            for y in sy0..=sy1 {
+                let py = y as f32 + 0.5;
+                for x in sx0..=sx1 {
+                    let px = x as f32 + 0.5;
+                    let t = (((px - ax) * dx + (py - ay) * dy) / l2).clamp(0.0, 1.0);
+                    let (qx, qy) = (ax + t * dx - px, ay + t * dy - py);
+                    let d2 = qx * qx + qy * qy;
+                    if d2 > r2 {
+                        continue;
+                    }
+                    let slot = &mut near[(y - by0) * bw + (x - bx0)];
+                    if d2 < slot.0 {
+                        *slot = (d2, cum[i] + t * len);
+                    }
+                }
+            }
+        }
+        for y in by0..=by1 {
+            for x in bx0..=bx1 {
+                let (d2, sd) = near[(y - by0) * bw + (x - bx0)];
+                if d2 == f32::MAX {
+                    continue;
+                }
+                let u = sd / total;
+                // Natural fountain-pen nib taper at start & tail + slight hand pressure modulation
+                let nib = (1.0 - 0.52 * (u * 2.0 - 1.0).powi(4))
+                    * (0.82 + 0.32 * value_noise(u * 5.0, s.seed as f32 * 0.01, s.seed));
+                let r = (half * nib).max(0.45);
+                let dist = d2.sqrt();
+                if dist >= r + 0.6 {
+                    continue;
+                }
+                let cov = 1.0 - smoothstep((r - 0.55).max(0.0), r + 0.55, dist);
+                // Tiny ink skip on deep paper valleys gives real pen-on-cold-press charm
+                let grain = self.weave.at(x, y);
+                let bite = 0.78 + 0.22 * smoothstep(0.18, 0.55, grain);
+                let op = (s.load * cov * bite).clamp(0.0, 0.94);
+                if op <= 0.004 {
+                    continue;
+                }
+                let old = col.at(x, y);
+                col.set(x, y, lerp3(old, ink, op));
+                hgt.set(x, y, (hgt.at(x, y) + op * 0.2).min(2.5));
+            }
+        }
+    }
+
+    /// Graphite pencil stroke: sharp tapering lead catching raised cartridge-paper peaks.
+    unsafe fn paint_one_pencil(&self, s: &Stroke, col: Raw<[f32; 3]>, hgt: Raw<f32>) {
+        let sc = self.scale;
+        let pts = simplify(&s.pts.iter().map(|p| [p[0] * sc, p[1] * sc]).collect::<Vec<_>>(), 0.25);
+        let half = (s.width * sc * 0.5).max(0.55);
+        if pts.len() < 2 {
+            return;
+        }
+        let mut cum = vec![0.0f32; pts.len()];
+        for i in 1..pts.len() {
+            let (dx, dy) = (pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+            cum[i] = cum[i - 1] + (dx * dx + dy * dy).sqrt();
+        }
+        let total = cum[pts.len() - 1];
+        if total < 0.5 {
+            return;
+        }
+        let lead = oklab_to_linear(s.colour);
+        let reach = half * 1.2 + 1.0;
+        let bx0 = (pts.iter().map(|p| p[0]).fold(f32::MAX, f32::min) - reach).max(0.0) as usize;
+        let by0 = (pts.iter().map(|p| p[1]).fold(f32::MAX, f32::min) - reach).max(0.0) as usize;
+        let bx1 = ((pts.iter().map(|p| p[0]).fold(f32::MIN, f32::max) + reach) as usize).min(self.w - 1);
+        let by1 = ((pts.iter().map(|p| p[1]).fold(f32::MIN, f32::max) + reach) as usize).min(self.h - 1);
+        if bx0 > bx1 || by0 > by1 {
+            return;
+        }
+        let (bw, bh) = (bx1 - bx0 + 1, by1 - by0 + 1);
+        let mut near = vec![(f32::MAX, 0.0f32); bw * bh];
+        for i in 0..pts.len() - 1 {
+            let (ax, ay) = (pts[i][0], pts[i][1]);
+            let (dx, dy) = (pts[i + 1][0] - ax, pts[i + 1][1] - ay);
+            let l2 = dx * dx + dy * dy;
+            if l2 < 1e-6 {
+                continue;
+            }
+            let len = l2.sqrt();
+            let sx0 = ((ax.min(ax + dx) - reach).max(bx0 as f32)) as usize;
+            let sy0 = ((ay.min(ay + dy) - reach).max(by0 as f32)) as usize;
+            let sx1 = ((ax.max(ax + dx) + reach) as usize).min(bx1);
+            let sy1 = ((ay.max(ay + dy) + reach) as usize).min(by1);
+            let r2 = reach * reach;
+            for y in sy0..=sy1 {
+                let py = y as f32 + 0.5;
+                for x in sx0..=sx1 {
+                    let px = x as f32 + 0.5;
+                    let t = (((px - ax) * dx + (py - ay) * dy) / l2).clamp(0.0, 1.0);
+                    let (qx, qy) = (ax + t * dx - px, ay + t * dy - py);
+                    let d2 = qx * qx + qy * qy;
+                    if d2 > r2 {
+                        continue;
+                    }
+                    let slot = &mut near[(y - by0) * bw + (x - bx0)];
+                    if d2 < slot.0 {
+                        *slot = (d2, cum[i] + t * len);
+                    }
+                }
+            }
+        }
+        let contour = s.layer >= 6;
+        let tooth_str = s.thick.clamp(0.2, 2.0);
+        for y in by0..=by1 {
+            for x in bx0..=bx1 {
+                let (d2, sd) = near[(y - by0) * bw + (x - bx0)];
+                if d2 == f32::MAX {
+                    continue;
+                }
+                let u = sd / total;
+                let taper = 1.0 - 0.55 * (u * 2.0 - 1.0).powi(2);
+                let r = (half * taper).max(0.45);
+                let dist = d2.sqrt();
+                if dist >= r + 0.6 {
+                    continue;
+                }
+                let radial = 1.0 - smoothstep(r * 0.25, r + 0.5, dist);
+                let grain = self.weave.at(x, y);
+                // Silky graphite stroke with soft cartridge-paper tooth (continuous pencil lines, not static noise)
+                let tooth = smoothstep(0.14, 0.78, grain + (hash2(x as i32, y as i32, s.seed) - 0.5) * 0.08);
+                let deposit = if contour { 0.65 + 0.35 * tooth } else { 0.42 + 0.58 * tooth };
+                let op = (s.load * radial * deposit * (0.72 + 0.28 * tooth_str.min(1.5))).clamp(0.0, 0.88);
+                if op <= 0.004 {
+                    continue;
+                }
+                let old = col.at(x, y);
+                // Graphite only darkens toward the target lead tone (never lightens!)
+                let target = [old[0].min(lead[0]), old[1].min(lead[1]), old[2].min(lead[2])];
+                col.set(x, y, lerp3(old, target, op));
+                hgt.set(x, y, (hgt.at(x, y) + op * 0.4).min(2.5));
+            }
+        }
+    }
+
+    /// Velvety dry chalk / soft pastel / vine charcoal stroke catching coarse paper tooth.
+    unsafe fn paint_one_chalk(&self, s: &Stroke, col: Raw<[f32; 3]>, hgt: Raw<f32>) {
+        let sc = self.scale;
+        let pts = simplify(&s.pts.iter().map(|p| [p[0] * sc, p[1] * sc]).collect::<Vec<_>>(), 0.35);
+        let half = (s.width * sc * 0.5).max(0.55);
+        if pts.len() < 2 {
+            return;
+        }
+        let mut cum = vec![0.0f32; pts.len()];
+        for i in 1..pts.len() {
+            let (dx, dy) = (pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+            cum[i] = cum[i - 1] + (dx * dx + dy * dy).sqrt();
+        }
+        let total = cum[pts.len() - 1];
+        if total < 0.5 {
+            return;
+        }
+        let pig = oklab_to_linear(s.colour);
+        let reach = half * 1.2 + 1.0;
+        let bx0 = (pts.iter().map(|p| p[0]).fold(f32::MAX, f32::min) - reach).max(0.0) as usize;
+        let by0 = (pts.iter().map(|p| p[1]).fold(f32::MAX, f32::min) - reach).max(0.0) as usize;
+        let bx1 = ((pts.iter().map(|p| p[0]).fold(f32::MIN, f32::max) + reach) as usize).min(self.w - 1);
+        let by1 = ((pts.iter().map(|p| p[1]).fold(f32::MIN, f32::max) + reach) as usize).min(self.h - 1);
+        if bx0 > bx1 || by0 > by1 {
+            return;
+        }
+        let (bw, bh) = (bx1 - bx0 + 1, by1 - by0 + 1);
+        let mut near = vec![(f32::MAX, 0.0f32, 0.0f32); bw * bh];
+        for i in 0..pts.len() - 1 {
+            let (ax, ay) = (pts[i][0], pts[i][1]);
+            let (dx, dy) = (pts[i + 1][0] - ax, pts[i + 1][1] - ay);
+            let l2 = dx * dx + dy * dy;
+            if l2 < 1e-6 {
+                continue;
+            }
+            let len = l2.sqrt();
+            let sx0 = ((ax.min(ax + dx) - reach).max(bx0 as f32)) as usize;
+            let sy0 = ((ay.min(ay + dy) - reach).max(by0 as f32)) as usize;
+            let sx1 = ((ax.max(ax + dx) + reach) as usize).min(bx1);
+            let sy1 = ((ay.max(ay + dy) + reach) as usize).min(by1);
+            let r2 = reach * reach;
+            for y in sy0..=sy1 {
+                let py = y as f32 + 0.5;
+                for x in sx0..=sx1 {
+                    let px = x as f32 + 0.5;
+                    let t = (((px - ax) * dx + (py - ay) * dy) / l2).clamp(0.0, 1.0);
+                    let (qx, qy) = (ax + t * dx - px, ay + t * dy - py);
+                    let d2 = qx * qx + qy * qy;
+                    if d2 > r2 {
+                        continue;
+                    }
+                    let slot = &mut near[(y - by0) * bw + (x - bx0)];
+                    if d2 < slot.0 {
+                        let side = dx * (py - ay) - dy * (px - ax);
+                        *slot = (d2, cum[i] + t * len, side.signum() * d2.sqrt());
+                    }
+                }
+            }
+        }
+
+        let guide = self.guides.get(s.guide as usize);
+        let ids = self.mass_id.as_ref();
+        let edge = self.edge.as_ref();
+        let clipping = self.medium == Medium::Pastel && (s.clip > 0.0 || s.mass != u32::MAX);
+        let gx0 = (bx0 as f32 / sc).floor() as isize - 2;
+        let gy0 = (by0 as f32 / sc).floor() as isize - 2;
+        let gw = ((bx1 + 1) as f32 / sc).ceil() as isize + 2 - gx0 + 1;
+        let gh = ((by1 + 1) as f32 / sc).ceil() as isize + 2 - gy0 + 1;
+        let mut kgrid: Vec<f32> = if clipping { vec![-1.0; (gw * gh) as usize] } else { Vec::new() };
+        let mut keep = |u: f32, v: f32| -> f32 {
+            let fu = (u - 0.5 - gx0 as f32).clamp(0.0, (gw - 1) as f32 - 0.001);
+            let fv = (v - 0.5 - gy0 as f32).clamp(0.0, (gh - 1) as f32 - 0.001);
+            let (iu, iv) = (fu as isize, fv as isize);
+            let (tu, tv) = (fu - iu as f32, fv - iv as f32);
+            let mut node = |i: isize, j: isize| -> f32 {
+                let k = (j * gw + i) as usize;
+                if kgrid[k] < 0.0 {
+                    kgrid[k] = keep_at(s, guide, ids, edge, (gx0 + i) as f32 + 0.5, (gy0 + j) as f32 + 0.5);
+                }
+                kgrid[k]
+            };
+            let a = node(iu, iv) + (node(iu + 1, iv) - node(iu, iv)) * tu;
+            let b = node(iu, iv + 1) + (node(iu + 1, iv + 1) - node(iu, iv + 1)) * tu;
+            a + (b - a) * tv
+        };
+
+        let is_charcoal_shadow = self.medium == Medium::Charcoal && s.wet < 0.5;
+        let tooth_amt = s.thick.clamp(0.1, 2.0);
+        for y in by0..=by1 {
+            for x in bx0..=bx1 {
+                let (d2, sd, signed) = near[(y - by0) * bw + (x - bx0)];
+                if d2 == f32::MAX {
+                    continue;
+                }
+                let u = sd / total;
+                let taper = 1.0 - 0.20 * (u * 2.0 - 1.0).powi(2);
+                let ta = (signed / (half * taper)).abs();
+                if ta >= 1.0 {
+                    continue;
+                }
+                // Dusty chalk edges break up organically with pixel-scale powder noise
+                let dust = hash2(x as i32, y as i32, s.seed);
+                let edge_k = 1.0 - smoothstep(0.62, 1.0, ta + (dust - 0.5) * 0.22);
+                let tail_k = 1.0 - smoothstep(0.80, 1.0, u);
+                let mut a = s.load * edge_k * tail_k;
+                if clipping {
+                    let k0 = keep((x as f32 + 0.5) / sc, (y as f32 + 0.5) / sc);
+                    a *= smoothstep(0.15, 0.58, k0);
+                }
+                if a <= 0.004 {
+                    continue;
+                }
+                // Dry chalk catches coarse paper peaks; heavy chalk fills deeper into valleys
+                let grain = self.weave.at(x, y);
+                let fill = (s.load * 0.55 * (1.0 - 0.22 * (tooth_amt - 1.0).max(0.0))).clamp(0.1, 0.72);
+                let tooth = smoothstep(0.66 - fill, 0.94 - fill * 0.7, grain + (dust - 0.5) * 0.16);
+                let op = (a * (0.18 + 0.82 * tooth)).clamp(0.0, 0.94);
+                if op <= 0.004 {
+                    continue;
+                }
+                let old = col.at(x, y);
+                if is_charcoal_shadow {
+                    // Vine charcoal deepens shadows smoothly without washing out darker marks
+                    let target = [old[0].min(pig[0]), old[1].min(pig[1]), old[2].min(pig[2])];
+                    col.set(x, y, lerp3(old, target, op));
+                } else {
+                    // Opaque soft pastel & white chalk sit vibrantly on paper peaks
+                    col.set(x, y, lerp3(old, pig, op));
+                }
+                hgt.set(x, y, (hgt.at(x, y) + op * 0.35).min(2.5));
+            }
+        }
+    }
+
+    /// Palette knife impasto slab: crisp straight blade edges, marbled colour pickup,
+    /// dry canvas scrapes, and dramatic thick paint beads pushed to the blade rims.
+    unsafe fn paint_one_knife(&self, s: &Stroke, col: Raw<[f32; 3]>, hgt: Raw<f32>) {
+        let sc = self.scale;
+        let pts = simplify(&s.pts.iter().map(|p| [p[0] * sc, p[1] * sc]).collect::<Vec<_>>(), 0.5);
+        let half = s.width * sc * 0.5;
+        if pts.len() < 2 || half < 0.4 {
+            return;
+        }
+        let mut cum = vec![0.0f32; pts.len()];
+        for i in 1..pts.len() {
+            let (dx, dy) = (pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+            cum[i] = cum[i - 1] + (dx * dx + dy * dy).sqrt();
+        }
+        let total = cum[pts.len() - 1];
+        if total < 0.5 {
+            return;
+        }
+        let base_rgb = oklab_to_linear(s.colour);
+        // Sample marbled colour pickup along the blade path
+        let ns = ((total / (half * 0.5).max(2.0)).ceil() as usize).clamp(4, 64);
+        let mut res = Vec::with_capacity(ns + 1);
+        let mut cur = base_rgb;
+        res.push(cur);
+        for i in 1..=ns {
+            let u = i as f32 / ns as f32;
+            let p = point_at(&pts, &cum, u * total);
+            let under = col.sample(p[0], p[1]);
+            let pick = (s.wet * 0.55).min(0.25);
+            cur = lerp3(cur, under, pick);
+            res.push(cur);
+        }
+
+        let reach = half * 1.12 + 1.0;
+        let bx0 = (pts.iter().map(|p| p[0]).fold(f32::MAX, f32::min) - reach).max(0.0) as usize;
+        let by0 = (pts.iter().map(|p| p[1]).fold(f32::MAX, f32::min) - reach).max(0.0) as usize;
+        let bx1 = ((pts.iter().map(|p| p[0]).fold(f32::MIN, f32::max) + reach) as usize).min(self.w - 1);
+        let by1 = ((pts.iter().map(|p| p[1]).fold(f32::MIN, f32::max) + reach) as usize).min(self.h - 1);
+        if bx0 > bx1 || by0 > by1 {
+            return;
+        }
+        let (bw, bh) = (bx1 - bx0 + 1, by1 - by0 + 1);
+        let mut near = vec![(f32::MAX, 0.0f32, 0.0f32); bw * bh];
+        for i in 0..pts.len() - 1 {
+            let (ax, ay) = (pts[i][0], pts[i][1]);
+            let (dx, dy) = (pts[i + 1][0] - ax, pts[i + 1][1] - ay);
+            let l2 = dx * dx + dy * dy;
+            if l2 < 1e-6 {
+                continue;
+            }
+            let len = l2.sqrt();
+            let sx0 = ((ax.min(ax + dx) - reach).max(bx0 as f32)) as usize;
+            let sy0 = ((ay.min(ay + dy) - reach).max(by0 as f32)) as usize;
+            let sx1 = ((ax.max(ax + dx) + reach) as usize).min(bx1);
+            let sy1 = ((ay.max(ay + dy) + reach) as usize).min(by1);
+            let r2 = reach * reach;
+            for y in sy0..=sy1 {
+                let py = y as f32 + 0.5;
+                for x in sx0..=sx1 {
+                    let px = x as f32 + 0.5;
+                    let t = (((px - ax) * dx + (py - ay) * dy) / l2).clamp(0.0, 1.0);
+                    let (qx, qy) = (ax + t * dx - px, ay + t * dy - py);
+                    let d2 = qx * qx + qy * qy;
+                    if d2 > r2 {
+                        continue;
+                    }
+                    let slot = &mut near[(y - by0) * bw + (x - bx0)];
+                    if d2 < slot.0 {
+                        let side = dx * (py - ay) - dy * (px - ax);
+                        *slot = (d2, cum[i] + t * len, side.signum() * d2.sqrt());
+                    }
+                }
+            }
+        }
+
+        let guide = self.guides.get(s.guide as usize);
+        let ids = self.mass_id.as_ref();
+        let edge = self.edge.as_ref();
+        let clipping = s.clip > 0.0 || s.mass != u32::MAX;
+        let gx0 = (bx0 as f32 / sc).floor() as isize - 2;
+        let gy0 = (by0 as f32 / sc).floor() as isize - 2;
+        let gw = ((bx1 + 1) as f32 / sc).ceil() as isize + 2 - gx0 + 1;
+        let gh = ((by1 + 1) as f32 / sc).ceil() as isize + 2 - gy0 + 1;
+        let mut kgrid: Vec<f32> = if clipping { vec![-1.0; (gw * gh) as usize] } else { Vec::new() };
+        let mut keep = |u: f32, v: f32| -> f32 {
+            let fu = (u - 0.5 - gx0 as f32).clamp(0.0, (gw - 1) as f32 - 0.001);
+            let fv = (v - 0.5 - gy0 as f32).clamp(0.0, (gh - 1) as f32 - 0.001);
+            let (iu, iv) = (fu as isize, fv as isize);
+            let (tu, tv) = (fu - iu as f32, fv - iv as f32);
+            let mut node = |i: isize, j: isize| -> f32 {
+                let k = (j * gw + i) as usize;
+                if kgrid[k] < 0.0 {
+                    kgrid[k] = keep_at(s, guide, ids, edge, (gx0 + i) as f32 + 0.5, (gy0 + j) as f32 + 0.5);
+                }
+                kgrid[k]
+            };
+            let a = node(iu, iv) + (node(iu + 1, iv) - node(iu, iv)) * tu;
+            let b = node(iu, iv + 1) + (node(iu + 1, iv + 1) - node(iu, iv + 1)) * tu;
+            a + (b - a) * tv
+        };
+
+        let mut rng = Rng::new(s.seed as u64 ^ 0x4B4E);
+        // Occasional scraped dry-blade tail where knife skims canvas tooth
+        let scrape_start = rng.range(0.55, 0.92);
+        let thick = s.thick;
+
+        for y in by0..=by1 {
+            for x in bx0..=bx1 {
+                let (d2, sd, signed) = near[(y - by0) * bw + (x - bx0)];
+                if d2 == f32::MAX {
+                    continue;
+                }
+                let u = sd / total;
+                // Flat angular metal blade (almost no taper — crisp slab!)
+                let ta = (signed / half).abs();
+                if ta >= 1.0 {
+                    continue;
+                }
+                // Crisp straight blade edge (much sharper than soft bristles)
+                let edge_k = 1.0 - smoothstep(0.92, 1.0, ta);
+                let end_k = 1.0 - smoothstep(0.95, 1.0, u);
+                let mut a = s.load * edge_k * end_k;
+                if clipping {
+                    let k0 = keep((x as f32 + 0.5) / sc, (y as f32 + 0.5) / sc);
+                    a *= smoothstep(0.32, 0.52, k0);
+                }
+                // Dry-scrape skip near the trailing end of the knife smear
+                if u > scrape_start {
+                    let frac = (u - scrape_start) / (1.0 - scrape_start).max(0.05);
+                    let tooth = self.weave.at(x, y) * 0.55 + hgt.at(x, y).min(1.2) * 0.45;
+                    let catch = smoothstep(0.25 + frac * 0.65, 0.55 + frac * 0.65, tooth + (hash2(x as i32, y as i32, s.seed) - 0.5) * 0.2);
+                    a *= catch;
+                }
+                if a <= 0.005 {
+                    continue;
+                }
+
+                let ki = ((u * ns as f32) as usize).min(ns);
+                let old = col.at(x, y);
+                // Slight marbled streaking across the metal blade width
+                let marble = value_noise(ta * 4.5, u * 2.0, s.seed + 13);
+                let c = lerp3(res[ki], base_rgb, 0.35 + 0.45 * marble);
+                let op = a.min(1.0);
+                col.set(x, y, lerp3(old, c, op));
+
+                // Dramatic pushed-up paint bead along both blade edges & trailing end!
+                let side_bead = smoothstep(0.76, 0.96, ta);
+                let end_bead = smoothstep(0.84, 0.97, u);
+                let bead = 0.42 + 1.55 * side_bead.max(end_bead * 0.9);
+                let dep = thick * bead;
+                let hold = hgt.at(x, y);
+                // Metal knife flattens paint under the blade and piles thick beads at edges
+                hgt.set(x, y, hold * (1.0 - 0.92 * op) + dep * op);
+            }
+        }
+    }
+
+    /// Final image: light the paint surface (oil/knife impasto, matte watercolour, or dry paper).
+    pub fn finish(&self, relief: f32) -> Grid3 {
+        match self.medium {
+            Medium::Watercolour | Medium::InkWash => return self.finish_watercolour(relief),
+            Medium::Pencil => return self.finish_dry(relief, true),
+            Medium::Pastel | Medium::Charcoal => return self.finish_dry(relief, false),
+            Medium::Knife => return self.finish_oil(relief * 1.55),
+            Medium::Oil => return self.finish_oil(relief),
+        }
+    }
+
+    fn finish_oil(&self, relief: f32) -> Grid3 {
         let (w, h) = (self.w, self.h);
         let px_scale = self.w.min(self.h) as f32 / 1000.0;
         // total surface = canvas weave (fades under thick paint) + paint
@@ -826,6 +1386,42 @@ impl Canvas {
                 let c = self.col.at(x, y);
                 let f = shade * rim_dark * valley;
                 row[x] = [(c[0] * f).clamp(0.0, 1.0), (c[1] * f).clamp(0.0, 1.0), (c[2] * f).clamp(0.0, 1.0)];
+            }
+        });
+        out
+    }
+
+    /// Final finish for dry media (Graphite Pencil, Soft Pastel, Charcoal & Chalk):
+    /// matte tactile paper tooth, dead-matte chalk, optional subtle graphite sheen.
+    fn finish_dry(&self, tooth_strength: f32, graphite_sheen: bool) -> Grid3 {
+        let (w, h) = (self.w, self.h);
+        let px_scale = w.min(h) as f32 / 1000.0;
+        let paper = blur(&self.weave, 0.45 * px_scale.max(0.7));
+        let l = normalize3([-0.50, -0.60, 0.62]);
+        let g_amt = tooth_strength.clamp(0.0, 2.0);
+        let k = (if graphite_sheen { 0.55 } else { 0.72 }) * g_amt * px_scale.max(0.5);
+        let mut out = Grid3::new(w, h);
+        rows_mut(&mut out.data, w, |y, row| {
+            for x in 0..w {
+                let (xi, yi) = (x as isize, y as isize);
+                let dx = (paper.at_clamped(xi + 1, yi) - paper.at_clamped(xi - 1, yi)) * 0.5 * k;
+                let dy = (paper.at_clamped(xi, yi + 1) - paper.at_clamped(xi, yi - 1)) * 0.5 * k;
+                let n = normalize3([-dx, -dy, 1.0]);
+                let ndl = (n[0] * l[0] + n[1] * l[1] + n[2] * l[2]).max(0.0);
+                let shade = 1.0 + 0.48 * (ndl / l[2] - 1.0);
+                let c = self.col.at(x, y);
+                // Subtle silvery graphite sheen only on heavy 6B pencil darks
+                let sheen = if graphite_sheen {
+                    let h = self.height.at(x, y);
+                    smoothstep(0.9, 2.2, h) * 0.025 * self.weave.at(x, y)
+                } else {
+                    0.0
+                };
+                row[x] = [
+                    (c[0] * shade + sheen).clamp(0.0, 1.0),
+                    (c[1] * shade + sheen).clamp(0.0, 1.0),
+                    (c[2] * shade + sheen * 1.05).clamp(0.0, 1.0),
+                ];
             }
         });
         out

@@ -26,10 +26,11 @@ export async function loadEngine(url = new URL('./wasm/brushwork.wasm', import.m
         nf = subject.faces.length;
         if (nf) [fp] = (bufs.push(put(f)), bufs.at(-1));
       }
+      const MEDIUM_ID = { oil: 0, watercolour: 1, inkwash: 2, pencil: 3, pastel: 4, charcoal: 5, knife: 6 };
       const r = x.bw_start(pp, img.w, img.h, mp, mw, mh, fp, nf,
         o.fx ?? -1, o.fy ?? -1, o.size ?? 1, o.detail ?? 0.5, o.thickness ?? 1,
         o.seed ?? 1, o.work ?? 1200, o.out ?? 2400,
-        o.medium === 'watercolour' ? 1 : 0);
+        MEDIUM_ID[o.medium] ?? 0);
       for (const [p, n] of bufs) x.bw_free(p, n);
       if (r !== 0) throw new Error(new TextDecoder().decode(out().data));
       return x.bw_total();

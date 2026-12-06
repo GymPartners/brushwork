@@ -50,7 +50,7 @@
       <img src="samples/paint.jpg" alt="An oil painting made from a harbour photo" class="h-paint">
       <i class="h-line"></i>
       <figcaption>
-        <p class="kicker">Oil &amp; Watercolour</p>
+        <p class="kicker">7 painting mediums</p>
         <h2>Your photo, painted stroke by stroke.</h2>
       </figcaption>
     </figure>
@@ -91,9 +91,14 @@
 
   <!-- crop -->
   <div data-for="crop">
-    <div class="seg" id="cropMedium" role="radiogroup" aria-label="Medium">
+    <div class="chips mediums" id="cropMedium" role="radiogroup" aria-label="Medium">
       <button role="radio" data-m="oil" aria-checked="true">Oil</button>
       <button role="radio" data-m="watercolour" aria-checked="false">Watercolour</button>
+      <button role="radio" data-m="inkwash" aria-checked="false">Ink &amp; Wash</button>
+      <button role="radio" data-m="pencil" aria-checked="false">Pencil</button>
+      <button role="radio" data-m="pastel" aria-checked="false">Pastel</button>
+      <button role="radio" data-m="charcoal" aria-checked="false">Charcoal</button>
+      <button role="radio" data-m="knife" aria-checked="false">Knife</button>
     </div>
     <div class="chips" id="aspects" role="radiogroup" aria-label="Shape">
       <button role="radio" data-a="0" aria-checked="true">Original</button>
@@ -128,9 +133,14 @@
 <div class="sheet" id="adjust" hidden>
   <div class="sheet-card">
     <div class="grab"></div>
-    <div class="seg" id="adjMedium" role="radiogroup" aria-label="Medium">
+    <div class="chips mediums" id="adjMedium" role="radiogroup" aria-label="Medium">
       <button role="radio" data-m="oil" aria-checked="true">Oil</button>
       <button role="radio" data-m="watercolour" aria-checked="false">Watercolour</button>
+      <button role="radio" data-m="inkwash" aria-checked="false">Ink &amp; Wash</button>
+      <button role="radio" data-m="pencil" aria-checked="false">Pencil</button>
+      <button role="radio" data-m="pastel" aria-checked="false">Pastel</button>
+      <button role="radio" data-m="charcoal" aria-checked="false">Charcoal</button>
+      <button role="radio" data-m="knife" aria-checked="false">Knife</button>
     </div>
     <label class="slider"><span>Brush size</span>
       <input type="range" id="size" min="0.6" max="1.6" step="0.05" value="1"><em><i>Small</i><i>Large</i></em></label>

@@ -553,22 +553,33 @@ $('cmp').onclick = () => { if (!S.painting) showPhoto($('photo').hidden); };
 $('again').onclick = () => { if (!S.painting) paint(newSeed()); };
 
 // ---------- adjust ----------
+const MEDIUMS = {
+  oil: ['Paint thickness', 'Thin', 'Thick'],
+  watercolour: ['Wash & grain', 'Light', 'Rich'],
+  inkwash: ['Wash & grain', 'Light', 'Rich'],
+  pencil: ['Shading & tooth', 'Light', 'Heavy'],
+  pastel: ['Chalk & tooth', 'Soft', 'Bold'],
+  charcoal: ['Chalk & tooth', 'Soft', 'Bold'],
+  knife: ['Paint thickness', 'Thin', 'Thick'],
+};
 const sliders = { size: $('size'), detail: $('detail'), thickness: $('thick') };
 let adjMediumVal = 'oil';
 function setMediumUI(m) {
-  const med = m === 'watercolour' ? 'watercolour' : 'oil';
+  const med = Object.hasOwn(MEDIUMS, m) ? m : 'oil';
   adjMediumVal = med;
   for (const boxId of ['cropMedium', 'adjMedium']) {
     const box = $(boxId);
     if (!box) continue;
     for (const b of box.querySelectorAll('button')) {
-      b.setAttribute('aria-checked', String(b.dataset.m === med));
+      const on = b.dataset.m === med;
+      b.setAttribute('aria-checked', String(on));
+      if (on) b.scrollIntoView?.({ inline: 'nearest', block: 'nearest' });
     }
   }
-  const wc = med === 'watercolour';
-  $('thickLabel').textContent = wc ? 'Wash & grain' : 'Paint thickness';
-  $('thickLo').textContent = wc ? 'Light' : 'Thin';
-  $('thickHi').textContent = wc ? 'Rich' : 'Thick';
+  const [lbl, lo, hi] = MEDIUMS[med];
+  $('thickLabel').textContent = lbl;
+  $('thickLo').textContent = lo;
+  $('thickHi').textContent = hi;
 }
 $('cropMedium').onclick = (e) => {
   const b = e.target.closest('button');
@@ -633,7 +644,7 @@ function download(file) {
 $('savePic').onclick = () => {
   const v = S.versions[S.cur];
   closeSheets();
-  const med = v.settings?.medium === 'watercolour' ? 'watercolour' : 'oil';
+  const med = Object.hasOwn(MEDIUMS, v.settings?.medium) ? v.settings.medium : 'oil';
   share(new File([v.blob], `brushwork-${med}-${v.seed}.jpg`, { type: 'image/jpeg' }));
 };
 
@@ -668,7 +679,7 @@ $('saveVid').onclick = async () => {
   const ready = (blob, ext, w, h) => {
     jobs.delete(id);
     setPainting(false);
-    const med = v.settings?.medium === 'watercolour' ? 'watercolour' : 'oil';
+    const med = Object.hasOwn(MEDIUMS, v.settings?.medium) ? v.settings.medium : 'oil';
     const file = new File([blob], `brushwork-${med}-${v.seed}.${ext}`, { type: blob.type });
     v.video = file;
     $('vidInfo').textContent = 'Ready to share';

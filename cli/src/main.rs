@@ -1,6 +1,6 @@
 //! brushwork CLI: photo -> painting PNG/JPG, plus debug maps.
-//! Usage: brushwork IN.jpg -o OUT.jpg [--medium oil|watercolour] [--work 1200] [--out 2400] [--seed 1]
-//!        [--size 1.0] [--detail 0.5] [--thickness 1.0] [--focus x,y,r]... [--debug DIR]
+//! Usage: brushwork IN.jpg -o OUT.jpg [--medium oil|watercolour|inkwash|pencil|pastel|charcoal|knife]
+//!        [--work 1200] [--out 2400] [--seed 1] [--size 1.0] [--detail 0.5] [--thickness 1.0]
 //!        [--mask subject.png] [--faces faces.txt]   (from tools/subject.mjs)
 
 use brushwork::color::*;
@@ -35,11 +35,8 @@ fn main() {
     let output: String = arg(&args, "-o", "out.jpg".to_string());
     let work: usize = arg(&args, "--work", 1200);
     let outsz: usize = arg(&args, "--out", 2400);
-    let medium_str: String = arg(&args, "--medium", "oil".to_string()).to_lowercase();
-    let medium = match medium_str.as_str() {
-        "watercolour" | "watercolor" | "wc" => Medium::Watercolour,
-        _ => Medium::Oil,
-    };
+    let medium_str: String = arg(&args, "--medium", "oil".to_string());
+    let medium = Medium::from_name(&medium_str);
     let params = Params {
         seed: arg(&args, "--seed", 1u64),
         size: arg(&args, "--size", 1.0f32),
@@ -96,8 +93,8 @@ fn main() {
     let strokes = &pl.strokes;
     let t2 = Instant::now();
     let (ow, oh, scale) = output_size(&lin, outsz);
-    let ground = if params.medium == Medium::Watercolour { brushwork::plan::paper_ground() } else { an.ground };
-    let under_op = if params.medium == Medium::Watercolour { brushwork::plan::UNDERPAINT_WC } else { brushwork::plan::UNDERPAINT };
+    let ground = brushwork::plan::ground_for(params.medium, an.ground);
+    let under_op = brushwork::plan::underpaint_for(params.medium);
     let mut canvas = Canvas::new_with_medium(ow, oh, scale, params.seed as u32, ground, params.medium);
     canvas.attach(&pl, &an.mass_id);
     canvas.underpaint(&pl.under, under_op, params.seed as u32);
