@@ -1,5 +1,5 @@
 //! brushwork CLI: photo -> painting PNG/JPG, plus debug maps.
-//! Usage: brushwork IN.jpg -o OUT.jpg [--work 1200] [--out 2400] [--seed 1]
+//! Usage: brushwork IN.jpg -o OUT.jpg [--medium oil|watercolour] [--work 1200] [--out 2400] [--seed 1]
 //!        [--size 1.0] [--detail 0.5] [--thickness 1.0] [--focus x,y,r]... [--debug DIR]
 //!        [--mask subject.png] [--faces faces.txt]   (from tools/subject.mjs)
 
@@ -35,11 +35,17 @@ fn main() {
     let output: String = arg(&args, "-o", "out.jpg".to_string());
     let work: usize = arg(&args, "--work", 1200);
     let outsz: usize = arg(&args, "--out", 2400);
+    let medium_str: String = arg(&args, "--medium", "oil".to_string()).to_lowercase();
+    let medium = match medium_str.as_str() {
+        "watercolour" | "watercolor" | "wc" => Medium::Watercolour,
+        _ => Medium::Oil,
+    };
     let params = Params {
         seed: arg(&args, "--seed", 1u64),
         size: arg(&args, "--size", 1.0f32),
         detail: arg(&args, "--detail", 0.5f32),
         thickness: arg(&args, "--thickness", 1.0f32),
+        medium,
     };
     let mut focus = Vec::new();
     for (i, a) in args.iter().enumerate() {
@@ -90,9 +96,11 @@ fn main() {
     let strokes = &pl.strokes;
     let t2 = Instant::now();
     let (ow, oh, scale) = output_size(&lin, outsz);
-    let mut canvas = Canvas::new(ow, oh, scale, params.seed as u32, an.ground);
+    let ground = if params.medium == Medium::Watercolour { brushwork::plan::paper_ground() } else { an.ground };
+    let under_op = if params.medium == Medium::Watercolour { brushwork::plan::UNDERPAINT_WC } else { brushwork::plan::UNDERPAINT };
+    let mut canvas = Canvas::new_with_medium(ow, oh, scale, params.seed as u32, ground, params.medium);
     canvas.attach(&pl, &an.mass_id);
-    canvas.underpaint(&pl.under, brushwork::plan::UNDERPAINT, params.seed as u32);
+    canvas.underpaint(&pl.under, under_op, params.seed as u32);
     canvas.paint_all(strokes);
     let t3 = Instant::now();
     let fin = canvas.finish(params.thickness);

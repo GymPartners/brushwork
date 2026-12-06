@@ -15,7 +15,7 @@ const S = {
   src: null,            // {w,h,data} cropped source for the engine
   srcBlob: null, srcUrl: null,
   subject: null,
-  settings: { size: 1, detail: 0.5, thickness: 1 },
+  settings: { size: 1, detail: 0.5, thickness: 1, medium: 'oil' },
   focusN: null,         // focus normalised to the crop
   versions: [],         // {seed, settings, blob, thumb, url, thumbUrl, w, h}
   cur: -1,
@@ -379,7 +379,8 @@ async function ensureSrc() {
 
 function engineOpts(seed, settings, out) {
   return {
-    size: settings.size, detail: settings.detail, thickness: settings.thickness, seed,
+    size: settings.size, detail: settings.detail, thickness: settings.thickness,
+    medium: settings.medium || 'oil', seed,
     work: 1200, out, fx: S.focusN?.x ?? -1, fy: S.focusN?.y ?? -1,
   };
 }
@@ -553,8 +554,36 @@ $('again').onclick = () => { if (!S.painting) paint(newSeed()); };
 
 // ---------- adjust ----------
 const sliders = { size: $('size'), detail: $('detail'), thickness: $('thick') };
+let adjMediumVal = 'oil';
+function setMediumUI(m) {
+  const med = m === 'watercolour' ? 'watercolour' : 'oil';
+  adjMediumVal = med;
+  for (const boxId of ['cropMedium', 'adjMedium']) {
+    const box = $(boxId);
+    if (!box) continue;
+    for (const b of box.querySelectorAll('button')) {
+      b.setAttribute('aria-checked', String(b.dataset.m === med));
+    }
+  }
+  const wc = med === 'watercolour';
+  $('thickLabel').textContent = wc ? 'Wash & grain' : 'Paint thickness';
+  $('thickLo').textContent = wc ? 'Light' : 'Thin';
+  $('thickHi').textContent = wc ? 'Rich' : 'Thick';
+}
+$('cropMedium').onclick = (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  S.settings.medium = b.dataset.m;
+  setMediumUI(b.dataset.m);
+};
+$('adjMedium').onclick = (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  setMediumUI(b.dataset.m);
+};
 function syncSliders(st = S.settings) {
   for (const k in sliders) { sliders[k].value = st[k]; paintSlider(k); }
+  setMediumUI(st.medium || 'oil');
 }
 function paintSlider(k) {
   const s = sliders[k];
@@ -562,10 +591,10 @@ function paintSlider(k) {
   s.style.setProperty('--p', p + '%');
 }
 for (const k in sliders) sliders[k].oninput = () => paintSlider(k);
-$('adj').onclick = () => { if (!S.painting) openSheet('adjust'); };
-$('reset').onclick = () => syncSliders({ size: 1, detail: 0.5, thickness: 1 });
+$('adj').onclick = () => { if (!S.painting) { syncSliders(S.versions[S.cur]?.settings || S.settings); openSheet('adjust'); } };
+$('reset').onclick = () => syncSliders({ size: 1, detail: 0.5, thickness: 1, medium: adjMediumVal });
 $('adjDone').onclick = () => {
-  const st = { size: +sliders.size.value, detail: +sliders.detail.value, thickness: +sliders.thickness.value };
+  const st = { size: +sliders.size.value, detail: +sliders.detail.value, thickness: +sliders.thickness.value, medium: adjMediumVal };
   S.settings = st;
   closeSheets();
   const seed = S.versions[S.cur]?.seed ?? newSeed();
@@ -604,7 +633,8 @@ function download(file) {
 $('savePic').onclick = () => {
   const v = S.versions[S.cur];
   closeSheets();
-  share(new File([v.blob], `brushwork-${v.seed}.jpg`, { type: 'image/jpeg' }));
+  const med = v.settings?.medium === 'watercolour' ? 'watercolour' : 'oil';
+  share(new File([v.blob], `brushwork-${med}-${v.seed}.jpg`, { type: 'image/jpeg' }));
 };
 
 
@@ -638,7 +668,8 @@ $('saveVid').onclick = async () => {
   const ready = (blob, ext, w, h) => {
     jobs.delete(id);
     setPainting(false);
-    const file = new File([blob], `brushwork-${v.seed}.${ext}`, { type: blob.type });
+    const med = v.settings?.medium === 'watercolour' ? 'watercolour' : 'oil';
+    const file = new File([blob], `brushwork-${med}-${v.seed}.${ext}`, { type: blob.type });
     v.video = file;
     $('vidInfo').textContent = 'Ready to share';
     report({ ev: 'video', how: mp4 ? 'webcodecs' : rec, w, h, ms: Math.round(performance.now() - t0), mb: +(blob.size / 1e6).toFixed(1) });

@@ -50,7 +50,7 @@
       <img src="samples/paint.jpg" alt="An oil painting made from a harbour photo" class="h-paint">
       <i class="h-line"></i>
       <figcaption>
-        <p class="kicker">Oil painting</p>
+        <p class="kicker">Oil &amp; Watercolour</p>
         <h2>Your photo, painted stroke by stroke.</h2>
       </figcaption>
     </figure>
@@ -91,6 +91,10 @@
 
   <!-- crop -->
   <div data-for="crop">
+    <div class="seg" id="cropMedium" role="radiogroup" aria-label="Medium">
+      <button role="radio" data-m="oil" aria-checked="true">Oil</button>
+      <button role="radio" data-m="watercolour" aria-checked="false">Watercolour</button>
+    </div>
     <div class="chips" id="aspects" role="radiogroup" aria-label="Shape">
       <button role="radio" data-a="0" aria-checked="true">Original</button>
       <button role="radio" data-a="0.8">4:5</button>
@@ -124,12 +128,16 @@
 <div class="sheet" id="adjust" hidden>
   <div class="sheet-card">
     <div class="grab"></div>
+    <div class="seg" id="adjMedium" role="radiogroup" aria-label="Medium">
+      <button role="radio" data-m="oil" aria-checked="true">Oil</button>
+      <button role="radio" data-m="watercolour" aria-checked="false">Watercolour</button>
+    </div>
     <label class="slider"><span>Brush size</span>
       <input type="range" id="size" min="0.6" max="1.6" step="0.05" value="1"><em><i>Small</i><i>Large</i></em></label>
     <label class="slider"><span>Detail</span>
       <input type="range" id="detail" min="0" max="1" step="0.05" value="0.5"><em><i>Loose</i><i>Fine</i></em></label>
-    <label class="slider"><span>Paint thickness</span>
-      <input type="range" id="thick" min="0" max="2" step="0.05" value="1"><em><i>Thin</i><i>Thick</i></em></label>
+    <label class="slider"><span id="thickLabel">Paint thickness</span>
+      <input type="range" id="thick" min="0" max="2" step="0.05" value="1"><em><i id="thickLo">Thin</i><i id="thickHi">Thick</i></em></label>
     <div class="row"><button class="btn" id="reset">Reset</button><button class="btn primary" id="adjDone">Apply</button></div>
   </div>
 </div>

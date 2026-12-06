@@ -8,7 +8,7 @@ pub mod plan;
 pub mod render;
 
 pub use analysis::{analyse, Analysis, FocusPoint, Subject};
-pub use plan::{plan, Params, Plan, Stroke};
+pub use plan::{plan, Medium, Params, Plan, Stroke};
 pub use render::Canvas;
 
 use color::*;
@@ -153,9 +153,11 @@ impl Session {
         let an = analyse(&lin, focus, subject, 4, params.seed);
         let pl = plan(&an, params);
         let (ow, oh, scale) = output_size(&lin, out);
-        let mut canvas = Canvas::new(ow, oh, scale, params.seed as u32, an.ground);
+        let ground = if params.medium == Medium::Watercolour { plan::paper_ground() } else { an.ground };
+        let under_op = if params.medium == Medium::Watercolour { plan::UNDERPAINT_WC } else { plan::UNDERPAINT };
+        let mut canvas = Canvas::new_with_medium(ow, oh, scale, params.seed as u32, ground, params.medium);
         canvas.attach(&pl, &an.mass_id);
-        canvas.underpaint(&pl.under, plan::UNDERPAINT, params.seed as u32);
+        canvas.underpaint(&pl.under, under_op, params.seed as u32);
         Ok(Self { canvas, strokes: pl.strokes, next: 0, thickness: params.thickness })
     }
 
@@ -288,5 +290,47 @@ mod tests {
             assert_eq!(img.len(), w * h * 4);
         }
         assert!(s.finish() == one.rgba);
+    }
+
+    #[test]
+    fn watercolour_works_and_matches_serial() {
+        let (w, h) = (160, 120);
+        let mut px = Vec::with_capacity(w * h * 3);
+        for y in 0..h {
+            for x in 0..w {
+                // Bright sky band on top (tests reserved white highlights) + colourful bottom
+                if y < 25 {
+                    px.extend_from_slice(&[250, 250, 248]);
+                } else {
+                    let v = ((x as f32 * 0.07).sin() * (y as f32 * 0.05).cos() * 0.5 + 0.5) * 200.0;
+                    px.extend_from_slice(&[v as u8, (210.0 - v * 0.8) as u8, ((x * 2) % 220) as u8]);
+                }
+            }
+        }
+        let ph = Photo { w, h, rgba: &px, channels: 3 };
+        let p = Params { medium: Medium::Watercolour, ..Params::default() };
+        let one = paint(&ph, &p, &[], None, 160, 320).expect("watercolour paint");
+        assert_eq!(one.rgba.len(), one.w * one.h * 4);
+        // Reserved white sky band must stay luminous near paper-white
+        let sky_luma = (one.rgba[0] as u32 + one.rgba[1] as u32 + one.rgba[2] as u32) / 3;
+        assert!(sky_luma > 215, "expected luminous paper highlight, got luma={sky_luma}");
+
+        // Wave-parallel matches serial for watercolour too
+        let lin = photo_to_linear(&ph, 160);
+        let an = analyse(&lin, &[], None, 4, p.seed);
+        let pl = plan(&an, &p);
+        let (ow, oh, sc) = output_size(&lin, 320);
+        let mk = || {
+            let mut c = Canvas::new_with_medium(ow, oh, sc, p.seed as u32, plan::paper_ground(), Medium::Watercolour);
+            c.attach(&pl, &an.mass_id);
+            c
+        };
+        let mut a = mk();
+        a.paint_all(&pl.strokes);
+        let mut b = mk();
+        for s in &pl.strokes {
+            b.paint(s);
+        }
+        assert!(a.col.data == b.col.data && a.height.data == b.height.data);
     }
 }

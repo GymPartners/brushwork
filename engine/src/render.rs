@@ -7,7 +7,7 @@
 use crate::color::*;
 use crate::grid::*;
 use crate::color::Lab;
-use crate::plan::{keep_at, Stroke};
+use crate::plan::{glaze_linear, keep_at, Medium, Stroke};
 #[cfg(feature = "parallel")]
 use rayon::prelude::*;
 
@@ -36,6 +36,8 @@ pub struct Canvas {
     pub mass_id: Option<Grid<u32>>,
     /// Colour edge strength (working size).
     pub edge: Option<Plane>,
+    /// Painting medium (Oil impasto vs Watercolour transparent washes).
+    pub medium: Medium,
 }
 
 const BINS: usize = 96;
@@ -143,19 +145,60 @@ pub fn weave(w: usize, h: usize, period: f32, seed: u32) -> Plane {
     p
 }
 
+/// Organic 300 gsm cold-press cotton watercolour paper grain (0 = deep valley, 1 = peak).
+pub fn paper_grain(w: usize, h: usize, seed: u32) -> Plane {
+    let mut p = Plane::new(w, h);
+    let short = w.min(h) as f32;
+    let f_coarse = 1.0 / (short / 130.0).max(5.0);
+    let f_mid = 1.0 / (short / 320.0).max(2.6);
+    let f_fine = 1.0 / (short / 650.0).max(1.4);
+    rows_mut(&mut p.data, w, |y, row| {
+        for (x, dst) in row.iter_mut().enumerate() {
+            let (fx, fy) = (x as f32, y as f32);
+            // Warp slightly so dimples look isotropic and organic rather than grid-aligned
+            let wx = (value_noise(fx * f_coarse * 0.45, fy * f_coarse * 0.45, seed + 13) - 0.5) * 4.0;
+            let wy = (value_noise(fx * f_coarse * 0.45, fy * f_coarse * 0.45, seed + 29) - 0.5) * 4.0;
+            let n1 = value_noise((fx + wx) * f_coarse, (fy + wy) * f_coarse, seed + 3);
+            let n2 = value_noise((fx + wy * 0.5) * f_mid, (fy + wx * 0.5) * f_mid, seed + 17);
+            let n3 = value_noise(fx * f_fine, fy * f_fine, seed + 41);
+            // Slight cotton fibre streaks
+            let fib = value_noise(fx * f_fine * 0.35, fy * f_fine * 1.4, seed + 59) * 0.5
+                + value_noise(fx * f_fine * 1.4, fy * f_fine * 0.35, seed + 71) * 0.5;
+            *dst = (0.40 * n1 + 0.32 * n2 + 0.18 * n3 + 0.10 * fib).clamp(0.0, 1.0);
+        }
+    });
+    p
+}
+
 impl Canvas {
     pub fn new(w: usize, h: usize, scale: f32, seed: u32, ground: Lab) -> Self {
+        Self::new_with_medium(w, h, scale, seed, ground, Medium::Oil)
+    }
+
+    pub fn new_with_medium(w: usize, h: usize, scale: f32, seed: u32, ground: Lab, medium: Medium) -> Self {
         let g = oklab_to_linear(ground);
-        let weave = weave(w, h, (w.min(h) as f32 / 330.0).max(3.2), seed);
-        // the ground is thin and slightly uneven
+        let weave = match medium {
+            Medium::Oil => weave(w, h, (w.min(h) as f32 / 330.0).max(3.2), seed),
+            Medium::Watercolour => paper_grain(w, h, seed),
+        };
         let mut col = Grid3::filled(w, h, g);
+        let var = if medium == Medium::Watercolour { 0.03 } else { 0.12 };
         rows_mut(&mut col.data, w, |y, row| {
             for (x, c) in row.iter_mut().enumerate() {
                 let n = value_noise(x as f32 * 0.01, y as f32 * 0.01, seed + 11) - 0.5;
-                *c = [c[0] * (1.0 + n * 0.12), c[1] * (1.0 + n * 0.1), c[2] * (1.0 + n * 0.08)];
+                let grain_tint = if medium == Medium::Watercolour {
+                    (weave.data[y * w + x] - 0.5) * 0.025
+                } else {
+                    0.0
+                };
+                *c = [
+                    (c[0] * (1.0 + n * var + grain_tint)).clamp(0.0, 1.0),
+                    (c[1] * (1.0 + n * var * 0.9 + grain_tint)).clamp(0.0, 1.0),
+                    (c[2] * (1.0 + n * var * 0.75 + grain_tint)).clamp(0.0, 1.0),
+                ];
             }
         });
-        Canvas { w, h, col, height: Plane::new(w, h), weave, scale, guides: Vec::new(), mass_id: None, edge: None }
+        Canvas { w, h, col, height: Plane::new(w, h), weave, scale, guides: Vec::new(), mass_id: None, edge: None, medium }
     }
 
     /// Attach the plan's clipping data (guides, masses, edges).
@@ -168,6 +211,10 @@ impl Canvas {
     /// Thin scrubbed-in underpainting of the value masses (block-in wash).
     /// `masses` is the working-size mass reference (Oklab).
     pub fn underpaint(&mut self, masses: &Grid3, opacity: f32, seed: u32) {
+        if self.medium == Medium::Watercolour {
+            self.underpaint_watercolour(masses, opacity, seed);
+            return;
+        }
         let soft = crate::grid::blur3(masses, 2.0);
         let sc = self.scale;
         let w = self.w;
@@ -180,6 +227,41 @@ impl Canvas {
                 *c = lerp3(*c, m, a);
             }
         });
+    }
+
+    /// Translucent wet first wash over white cold-press paper, reserving bright highlights.
+    fn underpaint_watercolour(&mut self, masses: &Grid3, opacity: f32, seed: u32) {
+        let soft = crate::grid::blur3(masses, 0.9);
+        let sc = self.scale;
+        let w = self.w;
+        let grain = &self.weave.data;
+        let mut hgt = std::mem::take(&mut self.height.data);
+        rows_mut(&mut self.col.data, w, |y, row| {
+            for (x, c) in row.iter_mut().enumerate() {
+                let lab = soft.sample((x as f32 + 0.5) / sc, (y as f32 + 0.5) / sc);
+                let l = (0.14 + lab[0] * 0.84).clamp(0.12, 0.98);
+                let reserve = 1.0 - smoothstep(0.87, 0.96, l);
+                if reserve <= 0.005 {
+                    continue;
+                }
+                let m = oklab_to_linear([l, lab[1], lab[2]]);
+                // Wet pooling variation + settling gently into paper valleys
+                let pool = value_noise(x as f32 / (22.0 * sc), y as f32 / (22.0 * sc), seed + 21);
+                let g = grain[y * w + x];
+                let settle = 0.90 + 0.20 * (1.0 - g);
+                let a = (opacity * reserve * (0.86 + 0.20 * pool) * settle).clamp(0.0, 0.94);
+                *c = glaze_linear(*c, m, a, 0.0);
+            }
+        });
+        rows_mut(&mut hgt, w, |y, row| {
+            for (x, h) in row.iter_mut().enumerate() {
+                let lab = soft.sample((x as f32 + 0.5) / sc, (y as f32 + 0.5) / sc);
+                let l = (0.14 + lab[0] * 0.84).clamp(0.12, 0.98);
+                let reserve = 1.0 - smoothstep(0.88, 0.96, l);
+                *h = opacity * reserve * 0.35;
+            }
+        });
+        self.height.data = hgt;
     }
 
     /// Paint one stroke.
@@ -236,11 +318,24 @@ impl Canvas {
         let rh = Raw { p: hgt.as_mut_ptr(), w: self.w, h: self.h };
         {
             let me = &*self;
+            let is_wc = self.medium == Medium::Watercolour;
             for wave in &waves {
                 #[cfg(feature = "parallel")]
-                wave.par_iter().for_each(|&i| unsafe { me.paint_one(&strokes[i], rc, rh) });
+                wave.par_iter().for_each(|&i| unsafe {
+                    if is_wc {
+                        me.paint_one_watercolour(&strokes[i], rc, rh);
+                    } else {
+                        me.paint_one(&strokes[i], rc, rh);
+                    }
+                });
                 #[cfg(not(feature = "parallel"))]
-                wave.iter().for_each(|&i| unsafe { me.paint_one(&strokes[i], rc, rh) });
+                wave.iter().for_each(|&i| unsafe {
+                    if is_wc {
+                        me.paint_one_watercolour(&strokes[i], rc, rh);
+                    } else {
+                        me.paint_one(&strokes[i], rc, rh);
+                    }
+                });
             }
         }
         self.col.data = col;
@@ -454,8 +549,205 @@ impl Canvas {
         }
     }
 
-    /// Final image: light the paint surface. Returns linear RGB.
+    /// Paint one transparent watercolour wash/glaze stroke with capillary edge
+    /// darkening (backrun rim), paper valley granulation, and dry-brush accents.
+    unsafe fn paint_one_watercolour(&self, s: &Stroke, col: Raw<[f32; 3]>, hgt: Raw<f32>) {
+        let sc = self.scale;
+        let pts = simplify(&s.pts.iter().map(|p| [p[0] * sc, p[1] * sc]).collect::<Vec<_>>(), 0.35);
+        let half = s.width * sc * 0.5;
+        if pts.len() < 2 || half < 0.3 {
+            return;
+        }
+        let mut cum = vec![0.0f32; pts.len()];
+        for i in 1..pts.len() {
+            let (dx, dy) = (pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+            cum[i] = cum[i - 1] + (dx * dx + dy * dy).sqrt();
+        }
+        let total = cum[pts.len() - 1];
+        if total < 0.5 {
+            return;
+        }
+        let pig = oklab_to_linear(s.colour);
+        let mut rng = Rng::new(s.seed as u64 ^ 0x57C0);
+        // Subtle water-flow pigment variation along the stroke (wet-in-wet bleed)
+        let ns = ((total / (half * 0.7).max(2.0)).ceil() as usize).clamp(4, 96);
+        let mut flow = Vec::with_capacity(ns + 1);
+        let mut cur = pig;
+        flow.push(cur);
+        for i in 1..=ns {
+            let u = i as f32 / ns as f32;
+            let p = point_at(&pts, &cum, u * total);
+            let old = col.sample(p[0], p[1]);
+            // Wet-on-wet washes pick up a whisper of wet pigment already on the paper
+            let pickup = (s.wet * 0.28).min(0.18);
+            cur = lerp3(cur, old, pickup);
+            // Pull back toward the brush's own pigment so colours stay lively
+            cur = lerp3(cur, pig, 0.45);
+            flow.push(cur);
+        }
+
+        let nl = (total as usize).max(2);
+        let mut wob_t = Vec::with_capacity(nl);
+        let mut load_t = Vec::with_capacity(nl);
+        for i in 0..nl {
+            let u = i as f32 / nl as f32;
+            let wv = (value_noise(u * 6.5, s.seed as f32 * 0.013, s.seed + 3) - 0.5) * 0.26;
+            wob_t.push(wv);
+            // Wash stays juicy across most of the stroke, tapering at the tail
+            let decay = 1.0 - 0.35 * u * u;
+            load_t.push((s.load * decay).max(0.04));
+        }
+
+        let reach = half * 1.15 + 1.0;
+        let bx0 = (pts.iter().map(|p| p[0]).fold(f32::MAX, f32::min) - reach).max(0.0) as usize;
+        let by0 = (pts.iter().map(|p| p[1]).fold(f32::MAX, f32::min) - reach).max(0.0) as usize;
+        let bx1 = ((pts.iter().map(|p| p[0]).fold(f32::MIN, f32::max) + reach) as usize).min(self.w - 1);
+        let by1 = ((pts.iter().map(|p| p[1]).fold(f32::MIN, f32::max) + reach) as usize).min(self.h - 1);
+        if bx0 > bx1 || by0 > by1 {
+            return;
+        }
+        let (bw, bh) = (bx1 - bx0 + 1, by1 - by0 + 1);
+        let mut near = vec![(f32::MAX, 0.0f32, 0.0f32); bw * bh];
+        for i in 0..pts.len() - 1 {
+            let (ax, ay) = (pts[i][0], pts[i][1]);
+            let (dx, dy) = (pts[i + 1][0] - ax, pts[i + 1][1] - ay);
+            let l2 = dx * dx + dy * dy;
+            if l2 < 1e-6 {
+                continue;
+            }
+            let len = l2.sqrt();
+            let sx0 = ((ax.min(ax + dx) - reach).max(bx0 as f32)) as usize;
+            let sy0 = ((ay.min(ay + dy) - reach).max(by0 as f32)) as usize;
+            let sx1 = ((ax.max(ax + dx) + reach) as usize).min(bx1);
+            let sy1 = ((ay.max(ay + dy) + reach) as usize).min(by1);
+            let r2 = reach * reach;
+            for y in sy0..=sy1 {
+                let py = y as f32 + 0.5;
+                for x in sx0..=sx1 {
+                    let px = x as f32 + 0.5;
+                    let t = (((px - ax) * dx + (py - ay) * dy) / l2).clamp(0.0, 1.0);
+                    let (qx, qy) = (ax + t * dx - px, ay + t * dy - py);
+                    let d2 = qx * qx + qy * qy;
+                    if d2 > r2 {
+                        continue;
+                    }
+                    let slot = &mut near[(y - by0) * bw + (x - bx0)];
+                    if d2 < slot.0 {
+                        let side = dx * (py - ay) - dy * (px - ax);
+                        *slot = (d2, cum[i] + t * len, side.signum() * d2.sqrt());
+                    }
+                }
+            }
+        }
+
+        let guide = self.guides.get(s.guide as usize);
+        let ids = self.mass_id.as_ref();
+        let edge = self.edge.as_ref();
+        let clipping = s.clip > 0.0 || s.mass != u32::MAX;
+        let gx0 = (bx0 as f32 / sc).floor() as isize - 2;
+        let gy0 = (by0 as f32 / sc).floor() as isize - 2;
+        let gw = ((bx1 + 1) as f32 / sc).ceil() as isize + 2 - gx0 + 1;
+        let gh = ((by1 + 1) as f32 / sc).ceil() as isize + 2 - gy0 + 1;
+        let mut kgrid: Vec<f32> = if clipping { vec![-1.0; (gw * gh) as usize] } else { Vec::new() };
+        let mut keep = |u: f32, v: f32| -> f32 {
+            let fu = (u - 0.5 - gx0 as f32).clamp(0.0, (gw - 1) as f32 - 0.001);
+            let fv = (v - 0.5 - gy0 as f32).clamp(0.0, (gh - 1) as f32 - 0.001);
+            let (iu, iv) = (fu as isize, fv as isize);
+            let (tu, tv) = (fu - iu as f32, fv - iv as f32);
+            let mut node = |i: isize, j: isize| -> f32 {
+                let k = (j * gw + i) as usize;
+                if kgrid[k] < 0.0 {
+                    kgrid[k] = keep_at(s, guide, ids, edge, (gx0 + i) as f32 + 0.5, (gy0 + j) as f32 + 0.5);
+                }
+                kgrid[k]
+            };
+            let a = node(iu, iv) + (node(iu + 1, iv) - node(iu, iv)) * tu;
+            let b = node(iu, iv + 1) + (node(iu + 1, iv + 1) - node(iu, iv + 1)) * tu;
+            a + (b - a) * tv
+        };
+
+        let gran_str = s.thick.clamp(0.0, 2.2);
+        let body = if s.layer >= 5 { 0.34 } else if s.layer == 4 { 0.14 } else { 0.04 };
+        let dry_brush = s.layer >= 4 && rng.f() < 0.45;
+        let head = half * 0.45;
+
+        for y in by0..=by1 {
+            for x in bx0..=bx1 {
+                let (d2, sd, signed) = near[(y - by0) * bw + (x - bx0)];
+                if d2 == f32::MAX {
+                    continue;
+                }
+                let li = (sd as usize).min(nl - 1);
+                let u = sd / total;
+                // Taper gently at both ends like a pointed sable/mop brush
+                let taper = 1.0 - 0.22 * (u * 2.0 - 1.0).powi(2);
+                let t = signed / (half * taper) * (1.0 + wob_t[li]);
+                let ta = t.abs();
+                if ta >= 1.0 {
+                    continue;
+                }
+                let head_k = smoothstep(0.0, head, sd + head * 0.3 * (1.0 - t * t));
+                let tail_k = 1.0 - smoothstep(0.84, 1.0, u);
+                // Soft watercolour wash edge (gentler feather than stiff flat oil bristles)
+                let edge_feather = 1.0 - smoothstep(0.76, 1.0, ta);
+                let mut a = load_t[li] * head_k * tail_k * edge_feather;
+
+                let mut clip_rim = 0.0f32;
+                if clipping {
+                    let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                    let k0 = keep(px / sc, py / sc);
+                    // Light washes flow smoothly up to the boundary; darker glazes cut crisply
+                    let cut = if s.colour[0] > 0.58 {
+                        smoothstep(0.02, 0.28, k0)
+                    } else {
+                        smoothstep(0.05, 0.36, k0)
+                    };
+                    a *= cut;
+                    // Subtle capillary pigment rim right inside clipped shape edge
+                    clip_rim = smoothstep(0.16, 0.48, k0) * (1.0 - smoothstep(0.48, 0.82, k0));
+                }
+                if a <= 0.003 {
+                    continue;
+                }
+
+                let grain = self.weave.at(x, y);
+                // Dry-brush detail strokes skip over raised paper peaks (classic sparkle!)
+                if dry_brush {
+                    let skip = smoothstep(0.40, 0.84, grain + (u - 0.5) * 0.22);
+                    a *= 1.0 - 0.55 * skip;
+                    if a <= 0.003 {
+                        continue;
+                    }
+                }
+
+                // Capillary edge darkening: delicate darker pigment tide-mark at wash edge
+                let stroke_rim = smoothstep(0.62, 0.92, ta) * (1.0 - smoothstep(0.92, 1.0, ta));
+                let rim = (stroke_rim + clip_rim * 0.65).min(1.0) * (0.20 + s.wet * 1.1) * gran_str.min(1.5);
+                // Granulation: pigment settles slightly thicker in cold-press paper valleys
+                let valley = 1.0 + (0.5 - grain) * 0.42 * gran_str.min(1.6);
+                let op = (a * valley * (1.0 + 0.28 * rim)).clamp(0.0, 0.88);
+
+                let ki = ((u * ns as f32) as usize).min(ns);
+                let mut c = flow[ki];
+                // Subtle internal pooling variation + delicate darker pigment at capillary rim
+                let pool = 0.95 + 0.10 * value_noise(x as f32 / (18.0 * sc), y as f32 / (18.0 * sc), s.seed + 91);
+                let rim_tint = 1.0 - 0.14 * rim;
+                let mul_c = pool * rim_tint;
+                c = [(c[0] * mul_c).clamp(0.02, 1.0), (c[1] * mul_c).clamp(0.02, 1.0), (c[2] * mul_c).clamp(0.02, 1.0)];
+
+                let old = col.at(x, y);
+                col.set(x, y, glaze_linear(old, c, op, body));
+                let hold = hgt.at(x, y);
+                hgt.set(x, y, (hold + op * (0.35 + 0.30 * rim)).min(2.5));
+            }
+        }
+    }
+
+    /// Final image: light the paint surface (oil impasto or matte watercolour paper).
     pub fn finish(&self, relief: f32) -> Grid3 {
+        if self.medium == Medium::Watercolour {
+            return self.finish_watercolour(relief);
+        }
         let (w, h) = (self.w, self.h);
         let px_scale = self.w.min(self.h) as f32 / 1000.0;
         // total surface = canvas weave (fades under thick paint) + paint
@@ -494,6 +786,46 @@ impl Canvas {
                 let thin = (-paint / 0.15).exp();
                 let tooth = 1.0 - thin * (1.0 - self.weave.at(x, y)) * 0.12;
                 row[x] = [c[0] * shade * tooth + spec, c[1] * shade * tooth + spec, c[2] * shade * tooth + spec * 0.95];
+            }
+        });
+        out
+    }
+
+    /// Final watercolour finish: matte 300 gsm cold-press paper grain & subtle
+    /// dried-wash granulation (no glossy oil specular).
+    fn finish_watercolour(&self, grain_strength: f32) -> Grid3 {
+        let (w, h) = (self.w, self.h);
+        let px_scale = w.min(h) as f32 / 1000.0;
+        let paper = blur(&self.weave, 0.55 * px_scale.max(0.8));
+        // Pigment density gradient gives a delicate dried-wash edge crispness
+        let dens = blur(&self.height, 0.9 * px_scale.max(0.8));
+        let l = normalize3([-0.52, -0.62, 0.58]);
+        let g_amt = grain_strength.clamp(0.0, 2.0);
+        let k = 0.78 * g_amt * px_scale.max(0.5);
+        let mut out = Grid3::new(w, h);
+        rows_mut(&mut out.data, w, |y, row| {
+            for x in 0..w {
+                let (xi, yi) = (x as isize, y as isize);
+                let dx = (paper.at_clamped(xi + 1, yi) - paper.at_clamped(xi - 1, yi)) * 0.5 * k;
+                let dy = (paper.at_clamped(xi, yi + 1) - paper.at_clamped(xi, yi - 1)) * 0.5 * k;
+                let n = normalize3([-dx, -dy, 1.0]);
+                let ndl = (n[0] * l[0] + n[1] * l[1] + n[2] * l[2]).max(0.0);
+                // Tactile matte 300 gsm cold-press paper relief (zero specular)
+                let shade = 1.0 + 0.65 * (ndl / l[2] - 1.0);
+
+                // Subtle backrun micro-darkening right on dried wash boundaries
+                let ddx = dens.at_clamped(xi + 1, yi) - dens.at_clamped(xi - 1, yi);
+                let ddy = dens.at_clamped(xi, yi + 1) - dens.at_clamped(xi, yi - 1);
+                let edge_grad = (ddx * ddx + ddy * ddy).sqrt().min(0.6);
+                let rim_dark = 1.0 - edge_grad * 0.16 * g_amt.min(1.5);
+
+                // Granulation texture in pigmented valleys (paper tooth clearly reads!)
+                let p_dens = self.height.at(x, y).min(1.5);
+                let valley = 1.0 - (1.0 - self.weave.at(x, y)) * (0.05 + 0.09 * p_dens) * g_amt.min(1.5);
+
+                let c = self.col.at(x, y);
+                let f = shade * rim_dark * valley;
+                row[x] = [(c[0] * f).clamp(0.0, 1.0), (c[1] * f).clamp(0.0, 1.0), (c[2] * f).clamp(0.0, 1.0)];
             }
         });
         out

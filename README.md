@@ -1,10 +1,11 @@
 # Brushwork
 
-Turns a photo into a loose oil painting, one planned brush stroke at a time.
-It does not use a filter or an AI repaint. A Rust engine plans the strokes the
-way a painter would: value masses first, then big strokes, then detail near
-the subject, then accents. It then paints them with a wet bristle brush and
-thick paint lit from one side.
+Turns a photo into a loose oil or watercolour painting, one planned brush stroke
+at a time. It does not use a filter or an AI repaint. A Rust engine plans the
+strokes the way a painter would: value masses first, then big strokes, then
+detail near the subject, then accents. Oil mode paints with a wet bristle brush
+and thick lit impasto; watercolour mode builds transparent glazes over 300 gsm
+cold-press paper grain with capillary edge darkening and reserved white highlights.
 
 The engine runs in the browser as WebAssembly. Photos stay on the device.
 
@@ -42,6 +43,7 @@ Command line:
 
 ```sh
 cargo run --release -p brushwork-cli -- photo.jpg -o painting.jpg
+cargo run --release -p brushwork-cli -- photo.jpg --medium watercolour -o watercolour.jpg
 ```
 
 Tests: `cargo test --release -p brushwork` and

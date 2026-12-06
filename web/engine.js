@@ -28,7 +28,8 @@ export async function loadEngine(url = new URL('./wasm/brushwork.wasm', import.m
       }
       const r = x.bw_start(pp, img.w, img.h, mp, mw, mh, fp, nf,
         o.fx ?? -1, o.fy ?? -1, o.size ?? 1, o.detail ?? 0.5, o.thickness ?? 1,
-        o.seed ?? 1, o.work ?? 1200, o.out ?? 2400);
+        o.seed ?? 1, o.work ?? 1200, o.out ?? 2400,
+        o.medium === 'watercolour' ? 1 : 0);
       for (const [p, n] of bufs) x.bw_free(p, n);
       if (r !== 0) throw new Error(new TextDecoder().decode(out().data));
       return x.bw_total();

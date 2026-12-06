@@ -109,6 +109,11 @@ body[data-screen="paint"] .dock > [data-for="paint"] { display: flex; flex-direc
 .icon.ghost { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 50%; }
 .icon.ghost:active { background: #ffffff14; }
 
+.seg { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 4px; margin-bottom: 10px; border-radius: 999px; background: var(--bg2); border: 1px solid var(--line); }
+.seg button { min-height: 40px; border-radius: 999px; font-size: 15px; font-weight: 560; color: var(--muted); transition: background .15s, color .15s; }
+.seg button[aria-checked="true"] { background: var(--ochre); color: var(--ink); }
+.sheet .seg { background: var(--bg); margin-bottom: 16px; }
+
 .chips { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding: 2px 0 10px; }
 .chips button { flex: none; min-height: 44px; padding: 0 16px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg2); color: var(--muted); font-size: 15px; font-weight: 550; }
 .chips button[aria-checked="true"] { background: var(--text); color: var(--ink); border-color: transparent; }

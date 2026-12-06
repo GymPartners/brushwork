@@ -3,7 +3,7 @@
 //! `bw_alloc`, calls `bw_start`, then `bw_step` + `bw_preview` per frame and
 //! `bw_finish` at the end. Results are read from `bw_out_ptr/len/w/h`.
 use brushwork::grid::Plane;
-use brushwork::{FocusPoint, Params, Photo, Session, Subject};
+use brushwork::{FocusPoint, Medium, Params, Photo, Session, Subject};
 use std::cell::UnsafeCell;
 
 struct State {
@@ -50,6 +50,7 @@ pub unsafe extern "C" fn bw_start(
     fx: f32, fy: f32,
     size: f32, detail: f32, thickness: f32, seed: u32,
     work: usize, out: usize,
+    medium: u32,
 ) -> i32 {
     let s = st();
     s.session = None;
@@ -71,7 +72,8 @@ pub unsafe extern "C" fn bw_start(
         None
     };
     let focus: Vec<FocusPoint> = if fx >= 0.0 && fy >= 0.0 { vec![FocusPoint { x: fx.min(1.0), y: fy.min(1.0), r: 0.25 }] } else { vec![] };
-    let params = Params { size: size.clamp(0.3, 3.0), detail: detail.clamp(0.0, 1.0), thickness: thickness.clamp(0.0, 3.0), seed: seed as u64 };
+    let medium = if medium == 1 { Medium::Watercolour } else { Medium::Oil };
+    let params = Params { size: size.clamp(0.3, 3.0), detail: detail.clamp(0.0, 1.0), thickness: thickness.clamp(0.0, 3.0), seed: seed as u64, medium };
     let photo = Photo { w, h, rgba, channels: 4 };
     match Session::new(&photo, &params, &focus, subject.as_ref(), work.clamp(256, 2048), out.clamp(256, 4096)) {
         Ok(sess) => {
