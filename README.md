@@ -51,3 +51,7 @@ Tests: `cargo test --release -p brushwork` and
 
 - MediaPipe Tasks Vision (Apache-2.0) in `web/vendor/mediapipe/`
 - mp4-muxer (MIT) in `web/vendor/mp4-muxer/`
+
+## License
+
+GNU Affero General Public License v3.0 (AGPL-3.0). See [LICENSE](LICENSE).
